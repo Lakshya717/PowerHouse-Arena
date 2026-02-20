@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auctioneer Panel</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        .nav { background: #333; padding: 10px; margin-bottom: 20px; }
+        .nav a { color: white; text-decoration: none; margin-right: 20px; font-weight: bold; }
+
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .card { border: 1px solid #ddd; border-radius: 10px; padding: 15px; background: #fafafa; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        select, input { padding: 8px; }
+        button { padding: 10px 14px; border: none; border-radius: 8px; cursor: pointer; }
+        .btn { background: #007bff; color: white; }
+        .btn-danger { background: #dc3545; color: white; }
+        .btn-success { background: #28a745; color: white; }
+        .btn-secondary { background: #6c757d; color: white; }
+
+        .teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .team-btn { width: 100%; display: flex; justify-content: space-between; align-items: center; font-weight: bold; }
+
+        .muted { color: #666; }
+        .big { font-size: 1.4em; font-weight: bold; }
+        .error { color: #dc3545; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="nav">
+        <a href="/">🏠 Players List</a>
+        <a href="/teams">🏆 Manage Teams</a>
+        <a href="/auctioneer">🧑‍⚖️ Auctioneer</a>
+        <a href="/bids">🧾 Bidding Logs</a>
+        <a href="/display" target="_blank">📺 Big Screen</a>
+    </div>
+
+    <h1>Auctioneer Panel</h1>
+    <p class="muted">Tip: open <b>/display</b> on the big screen. This page controls bids.</p>
+
+    <div id="err" class="error"></div>
+
+    <div class="grid">
+        <div class="card">
+            <h3>Start Auction</h3>
+            <div class="row">
+                <label>Player:</label>
+                <select id="playerId">
+                    {% for p in players %}
+                        <option value="{{ p.id }}">{{ p.name }} ({{ p.roll_no }}) — {{ p.category }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="row" style="margin-top: 10px;">
+                <label>Base price:</label>
+                <input id="basePrice" type="number" value="500" min="0" />
+                <label>Min increment:</label>
+                <input id="minIncrement" type="number" value="50" min="1" />
+                <button class="btn" onclick="startAuction()">Start</button>
+            </div>
+            <hr>
+            <h3>Controls</h3>
+            <div class="row">
+                <button class="btn-success" onclick="sellPlayer()">Sell</button>
+                <button class="btn-danger" onclick="markUnsold()">Unsold / Stop</button>
+                <button class="btn-secondary" onclick="refreshState()">Refresh state</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>Live Auction</h3>
+            <div class="muted">Player</div>
+            <div class="big" id="curPlayer">No active auction</div>
+            <div class="muted" style="margin-top: 10px;">Leading Team</div>
+            <div class="big" id="curTeam">-</div>
+            <div class="muted" style="margin-top: 10px;">Current Bid</div>
+            <div class="big" id="curBid">0</div>
+            <div class="muted" style="margin-top: 10px;">Increment</div>
+            <div class="row">
+                <input id="quickInc" type="number" value="50" min="1" />
+                <span class="muted">(default = min increment)</span>
+            </div>
+            <hr>
+            <h3>Bid Buttons</h3>
+            <div class="teams">
+                {% for t in teams %}
+                    <button type="button" class="btn team-btn bid-btn" data-teamid="{{ t.id }}">
+                        <span>{{ t.acronym }}</span>
+                        <span>+bid</span>
+                    </button>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        const socket = io();
+
+        function setError(message) {
+            const el = document.getElementById('err');
+            el.textContent = message || '';
+        }
+
+        function applyState(payload) {
+            setError('');
+            if (!payload || !payload.hasActiveAuction) {
+                document.getElementById('curPlayer').textContent = 'No active auction';
+                document.getElementById('curTeam').textContent = '-';
+                document.getElementById('curBid').textContent = '0';
+                return;
+            }
+            const a = payload.auction;
+            document.getElementById('curPlayer').textContent = `${a.player.name} (${a.player.rollNo}) — ${a.player.category}`;
+            document.getElementById('curTeam').textContent = a.leadingTeam ? `${a.leadingTeam.name} (${a.leadingTeam.acronym})` : '-';
+            document.getElementById('curBid').textContent = a.currentBid;
+            // Keep quick increment aligned to min increment if user hasn't changed it
+            const quick = document.getElementById('quickInc');
+            if (!quick.dataset.touched) {
+                quick.value = a.minIncrement;
+            }
+        }
+
+        socket.on('auction_state', (payload) => applyState(payload));
+        socket.on('error_message', (payload) => setError(payload?.message || 'Error'));
+
+        document.getElementById('quickInc').addEventListener('input', (e) => {
+            e.target.dataset.touched = '1';
+        });
+
+        function startAuction() {
+            const playerId = document.getElementById('playerId').value;
+            const basePrice = document.getElementById('basePrice').value;
+            const minIncrement = document.getElementById('minIncrement').value;
+            socket.emit('start_auction', { playerId, basePrice, minIncrement });
+        }
+
+        function bid(teamId) {
+            const inc = document.getElementById('quickInc').value;
+            socket.emit('bid_increment', { teamId, increment: inc });
+        }
+
+        document.querySelectorAll('.bid-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const teamId = Number(btn.dataset.teamid);
+                bid(teamId);
+            });
+        });
+
+        function sellPlayer() {
+            socket.emit('sell_player');
+        }
+
+        function markUnsold() {
+            socket.emit('mark_unsold');
+        }
+
+        async function refreshState() {
+            const res = await fetch('/api/state');
+            const payload = await res.json();
+            applyState(payload);
+        }
+
+        refreshState();
+    </script>
+</body>
+</html>

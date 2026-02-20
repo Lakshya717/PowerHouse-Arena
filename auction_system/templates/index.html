@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cricket Auction</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        
+        /* Upload Section Styles */
+        .upload-section {
+            background-color: #f9f9f9;
+            padding: 15px;
+            border: 1px dashed #ccc;
+            margin-bottom: 20px;
+        }
+
+        /* Table Styles */
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { padding: 10px; border: 1px solid #ddd; text-align: left; }
+        th { background-color: #f4f4f4; }
+        
+        /* Badges for Handedness */
+        .tag { 
+            padding: 4px 8px; 
+            border-radius: 4px; 
+            font-size: 0.85em; 
+            font-weight: bold; 
+            display: inline-block; 
+            margin-right: 5px; 
+        }
+        .rh { background-color: #e0f7fa; color: #006064; } /* Teal for Right */
+        .lh { background-color: #fce4ec; color: #880e4f; } /* Pink for Left */
+        
+        .role-badge { 
+            background-color: #eeeeee; 
+            border: 1px solid #ccc; 
+            padding: 2px 6px; 
+            border-radius: 10px; 
+            font-size: 0.8em; 
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Cricket Player Auction System</h1>
+
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                <ul>
+                {% for message in messages %}
+                    <li style="color: blue;">{{ message }}</li>
+                {% endfor %}
+                </ul>
+            {% endif %}
+        {% endwith %}
+
+        <div class="upload-section">
+            <h3>Upload Player CSV</h3>
+            <form action="/upload" method="post" enctype="multipart/form-data">
+                <input type="file" name="file" accept=".csv" required>
+                <button type="submit">Upload & Parse</button>
+            </form>
+        </div>
+
+        <hr>
+        
+        <div class="nav" style="background: #333; padding: 10px; margin-bottom: 20px;">
+            <a href="/" style="color: white; text-decoration: none; margin-right: 20px; font-weight: bold;">🏠 Players List</a>
+            <a href="/teams" style="color: white; text-decoration: none; margin-right: 20px; font-weight: bold;">🏆 Manage Teams</a>
+        </div>
+
+        <hr>
+
+
+        <h3>Registered Players</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Category</th>
+                    <th>Batting</th>
+                    <th>Bowling</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for player in players %}
+                <tr>
+                    <td>{{ player.name }}</td>
+                    <td>{{ player.category }}</td>
+                    <td>
+                        {% if player.batting_hand %}
+                            <span class="tag {{ 'lh' if player.batting_hand == 'Left' else 'rh' }}">
+                                {{ player.batting_hand }}
+                            </span>
+                        {% else %}
+                            -
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if player.bowling_style %}
+                            <span class="tag {{ 'lh' if player.bowling_hand == 'Left' else 'rh' }}">
+                                {{ player.bowling_hand }} Arm
+                            </span>
+                            <span class="role-badge">{{ player.bowling_style }}</span>
+                        {% else %}
+                            -
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if player.is_captain %}
+                            CAPTAIN
+                        {% elif player.is_sold or player.auction_tag == 'SOLD' %}
+                            SOLD
+                        {% elif player.auction_tag == 'UNSOLD' %}
+                            UNSOLD
+                        {% else %}
+                            PENDING
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

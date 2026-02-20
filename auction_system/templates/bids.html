@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Powerhouse Arena — Bidding Logs</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand fw-bold" href="/">POWERHOUSE ARENA</a>
+        <div class="d-flex gap-2">
+            <a class="btn btn-outline-light" href="/?tab=auction">Back to Auction</a>
+            <a class="btn btn-outline-light" href="/display" target="_blank" rel="noopener">Big Screen</a>
+        </div>
+    </div>
+</nav>
+
+<div class="container py-4">
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            <div class="mb-3">
+                {% for message in messages %}
+                    <div class="alert alert-primary mb-2" role="alert">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <div class="d-flex justify-content-between align-items-center">
+        <div>
+            <h3 class="mb-0">Bidding Logs</h3>
+            <div class="text-muted">All bids across all auctions</div>
+        </div>
+
+        <div class="d-flex align-items-center gap-3">
+            <div class="text-muted small">Total: {{ bids|length }}</div>
+            <form action="/bids/clear" method="post" class="m-0">
+                <button type="submit" class="btn btn-link text-secondary p-0" title="Delete all bid logs" onclick="return confirm('Delete ALL bid logs? This cannot be undone.')">
+                    <i class="bi bi-trash3" style="font-size: 1.25rem;"></i>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <div class="card mt-3">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-sm table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th style="width:180px;">Time</th>
+                            <th>Auction</th>
+                            <th>Player</th>
+                            <th>Team</th>
+                            <th class="text-end">Amount</th>
+                            <th style="width:60px;" class="text-end">Delete</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for b in bids %}
+                        <tr>
+                            <td class="text-muted">
+                                {{ b.created_at.strftime('%Y-%m-%d %H:%M:%S') if b.created_at else '' }}
+                            </td>
+                            <td>
+                                <div class="fw-semibold">#{{ b.auction.id }}</div>
+                                <div class="text-muted small">{{ b.auction.status }}</div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold">{{ b.auction.player.name }}</div>
+                                <div class="text-muted small">{{ b.auction.player.roll_no }} • {{ b.auction.player.category }}</div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold">{{ b.team.name }}</div>
+                                <div class="text-muted small">{{ b.team.acronym }}</div>
+                            </td>
+                            <td class="text-end fw-bold">{{ b.amount }}</td>
+                            <td class="text-end">
+                                <form action="/bids/{{ b.id }}/delete" method="post" class="m-0">
+                                    <button type="submit" class="btn btn-link text-secondary p-0" title="Delete this bid log" onclick="return confirm('Delete this bid log entry?')">
+                                        <i class="bi bi-trash3"></i>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+
+                        {% if bids|length == 0 %}
+                        <tr>
+                            <td colspan="6" class="text-center text-muted py-4">No bid logs yet.</td>
+                        </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

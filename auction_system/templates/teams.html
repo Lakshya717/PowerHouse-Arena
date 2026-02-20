@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Manage Teams</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        /* Basic Form Styling */
+        .form-box { background: #f0f0f0; padding: 20px; margin-bottom: 20px; border-radius: 8px; }
+        input { padding: 8px; margin-right: 10px; border: 1px solid #ccc; border-radius: 4px; }
+        button { padding: 8px 15px; background: #28a745; color: white; border: none; cursor: pointer; border-radius: 4px; }
+        
+        /* Nav Bar */
+        .nav { background: #333; padding: 10px; margin-bottom: 20px; }
+        .nav a { color: white; text-decoration: none; margin-right: 20px; font-weight: bold; }
+        
+        /* Stats Table */
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px; border: 1px solid #ddd; text-align: left; }
+        th { background: #007bff; color: white; }
+    </style>
+</head>
+<body>
+
+    <div class="nav">
+        <a href="/">🏠 Players List</a>
+        <a href="/teams">🏆 Manage Teams</a>
+    </div>
+
+    <div class="container">
+        <h1>Team Management</h1>
+
+        <div class="form-box">
+            <h3>Add New Team</h3>
+            <form action="/teams" method="POST">
+                <input type="text" name="name" placeholder="Team Name (e.g. Super Kings)" required>
+                <input type="text" name="acronym" placeholder="Acronym (e.g. CSK)" size="5" required>
+                <input type="number" name="budget" placeholder="Budget (Points)" value="10000" required>
+                <button type="submit">Create Team</button>
+            </form>
+        </div>
+
+        <hr>
+
+        <h3>Current Teams</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Team</th>
+                    <th>Acronym</th>
+                    <th>Players Bought</th>
+                    <th>Budget Used</th>
+                    <th>Remaining Purse</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for team in teams %}
+                <tr>
+                    <td>{{ team.name }}</td>
+                    <td><b>{{ team.acronym }}</b></td>
+                    <td>{{ team.players|length }}</td>
+                    <td>{{ team.budget_used }}</td>
+                    <td style="color: green; font-weight: bold;">
+                        {{ team.budget - team.budget_used }}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5">No teams created yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

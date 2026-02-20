@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Auction Display</title>
+    <style>
+        html, body { height: 100%; }
+        body { margin: 0; font-family: system-ui, sans-serif; background: #0b1020; color: #fff; overflow: hidden; }
+
+        /* 2 columns: left scrolls, right stays fixed for photo */
+        .wrap { height: 100vh; display: grid; grid-template-columns: 1fr 420px; gap: 24px; padding: 32px; box-sizing: border-box; }
+        .leftCol { min-width: 0; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
+        .rightCol { position: sticky; top: 0; height: calc(100vh - 64px); align-self: start; }
+
+        .top { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; }
+        .brandRow { display:flex; align-items:center; gap: 14px; }
+        .orgLogo { height: 54px; width: auto; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
+        .title { font-size: 40px; font-weight: 900; letter-spacing: 0.5px; }
+        .sub { color: #b7c0ff; font-size: 18px; }
+        .muted { color: #c7ccff; }
+
+        .content { margin-top: 22px; }
+        .panel { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; }
+        .card { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 18px; padding: 26px; }
+
+        .playerPhotoHero { width: 100%; height: 100%; border-radius: 26px; object-fit: contain; object-position: center; background: rgba(0,0,0,0.35); border: 2px solid rgba(255,255,255,0.14); box-shadow: 0 18px 60px rgba(0,0,0,0.35); display: none; }
+
+        .playerName { font-size: 56px; font-weight: 900; line-height: 1.05; }
+        .meta { margin-top: 10px; font-size: 22px; color: #d5dbff; }
+
+        .bid { font-size: 84px; font-weight: 1000; margin-top: 10px; }
+        .label { font-size: 18px; color: #aeb6ff; text-transform: uppercase; letter-spacing: 1.2px; }
+        .team { font-size: 48px; font-weight: 900; }
+
+        .toast { position: fixed; bottom: 30px; left: 30px; right: 30px; padding: 18px 22px; border-radius: 14px; background: rgba(40,167,69,0.15); border: 1px solid rgba(40,167,69,0.5); display: none; }
+        .toast strong { font-size: 22px; }
+
+        .history { margin-top: 24px; }
+        .historyList { margin-top: 10px; max-height: 260px; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); }
+        .historyItem { display:flex; justify-content:space-between; padding: 12px 14px; background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 20px; }
+        .historyItem:last-child { border-bottom: none; }
+
+        .teamsGrid { margin-top: 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+        .teamCard { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 18px; padding: 16px; }
+        .teamTitle { display:flex; justify-content:space-between; align-items:baseline; font-weight: 900; font-size: 22px; }
+        .teamLeft { display:flex; align-items:center; gap: 10px; }
+        .teamLogo { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); }
+        .teamSub { color:#b7c0ff; font-size: 14px; }
+        .teamList { margin-top: 10px; max-height: 240px; overflow: hidden; }
+        .teamRow { display:flex; justify-content:space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+        .teamRow:last-child { border-bottom: none; }
+        .pill { padding: 2px 10px; border-radius: 999px; background: rgba(255,255,255,0.10); font-size: 14px; }
+
+        /* Optional nicer scrollbars on big screens */
+        .leftCol::-webkit-scrollbar { width: 10px; }
+        .leftCol::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
+        .leftCol::-webkit-scrollbar-track { background: rgba(255,255,255,0.06); border-radius: 999px; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <div class="leftCol">
+            <div class="top">
+                <div>
+                    <div class="brandRow">
+                        {% if org_logo_url %}
+                            <img class="orgLogo" src="{{ org_logo_url }}" alt="Organization logo" />
+                        {% endif %}
+                        <div class="title">POWERHOUSE ARENA — LIVE AUCTION</div>
+                    </div>
+                    <div class="sub">Open <span class="muted">/auctioneer</span> to control bids</div>
+                </div>
+                <div class="sub" id="status">Connecting…</div>
+            </div>
+
+            <div class="content">
+                <div class="panel">
+                    <div class="card">
+                        <div class="label">Player</div>
+                        <div style="margin-top: 14px;">
+                            <div class="playerName" id="player">Waiting…</div>
+                            <div class="meta" id="meta">—</div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="label">Leading Team</div>
+                        <div class="team" id="team">—</div>
+                        <div style="margin-top: 18px;" class="label">Current Bid</div>
+                        <div class="bid" id="bid">0</div>
+                        <div class="sub">Min increment: <span id="minInc">-</span></div>
+                    </div>
+                </div>
+
+                <div class="history">
+                    <div class="card">
+                        <div class="label">Bid History (recent first)</div>
+                        <div class="historyList" id="histBox">
+                            <div id="hist"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="history">
+                    <div class="label">Teams & Sold Players</div>
+                    <div class="teamsGrid" id="teamsGrid"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="rightCol">
+            <img id="playerPhoto" class="playerPhotoHero" alt="Player photo" />
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        const socket = io();
+        const statusEl = document.getElementById('status');
+
+        function showToast(html) {
+            const t = document.getElementById('toast');
+            t.innerHTML = html;
+            t.style.display = 'block';
+            clearTimeout(window.__toastTimer);
+            window.__toastTimer = setTimeout(() => t.style.display = 'none', 4000);
+        }
+
+        function applyState(payload) {
+            if (!payload || !payload.hasActiveAuction) {
+                document.getElementById('player').textContent = 'No active auction';
+                document.getElementById('meta').textContent = '—';
+                const img = document.getElementById('playerPhoto');
+                img.removeAttribute('src');
+                img.style.display = 'none';
+                document.getElementById('team').textContent = '—';
+                document.getElementById('bid').textContent = '0';
+                document.getElementById('minInc').textContent = '-';
+                document.getElementById('hist').innerHTML = '';
+                // still render teams list even without an active auction
+            }
+
+            if (payload && payload.hasActiveAuction) {
+                const a = payload.auction;
+                document.getElementById('player').textContent = a.player.name;
+                document.getElementById('meta').textContent = `${a.player.rollNo} • ${a.player.category} • Bat: ${a.player.battingHand} • Bowl: ${a.player.bowlingHand}${a.player.bowlingStyle ? ' ('+a.player.bowlingStyle+')' : ''}`;
+
+                const img = document.getElementById('playerPhoto');
+                if (a.player.photoUrl) {
+                    img.src = a.player.photoUrl;
+                    img.style.display = 'block';
+                } else {
+                    img.removeAttribute('src');
+                    img.style.display = 'none';
+                }
+
+                document.getElementById('team').textContent = a.leadingTeam ? `${a.leadingTeam.name} (${a.leadingTeam.acronym})` : '—';
+                document.getElementById('bid').textContent = a.currentBid;
+                document.getElementById('minInc').textContent = a.minIncrement;
+
+                const hist = document.getElementById('hist');
+                const box = document.getElementById('histBox');
+                hist.innerHTML = '';
+
+                const bids = (a.bids || []).slice().sort((x, y) => (y.id || 0) - (x.id || 0)); // newest first
+                bids.forEach((b) => {
+                    const row = document.createElement('div');
+                    row.className = 'historyItem';
+                    row.innerHTML = `<div><strong>${b.teamAcronym}</strong></div><div>${b.amount}</div>`;
+                    hist.appendChild(row);
+                });
+                box.scrollTop = 0;
+            }
+
+            const teamsGrid = document.getElementById('teamsGrid');
+            teamsGrid.innerHTML = '';
+            (payload?.teams || []).forEach((t) => {
+                const sold = (t.players || []).filter(p => p.isSold || p.isCaptain);
+                const card = document.createElement('div');
+                card.className = 'teamCard';
+
+                const logoHtml = t.photoUrl ? `<img class="teamLogo" alt="${t.acronym} logo" src="${t.photoUrl}">` : `<div class="teamLogo"></div>`;
+                card.innerHTML = `
+                    <div class="teamTitle">
+                        <div class="teamLeft">${logoHtml}<div>${t.acronym}</div></div>
+                        <div class="pill">${t.remaining}</div>
+                    </div>
+                    <div class="teamSub">${t.name}</div>
+                    <div class="teamList"></div>
+                `;
+                const list = card.querySelector('.teamList');
+
+                if (!sold.length) {
+                    list.innerHTML = `<div class="muted">No players yet</div>`;
+                } else {
+                    sold.forEach((p) => {
+                        const row = document.createElement('div');
+                        row.className = 'teamRow';
+                        const tag = p.isCaptain ? 'C' : (p.isSold ? p.soldPrice : '');
+                        row.innerHTML = `<div><strong>${p.name}</strong><div class="muted" style="font-size:14px;">${p.rollNo}</div></div><div class="pill">${tag}</div>`;
+                        list.appendChild(row);
+                    });
+                }
+
+                teamsGrid.appendChild(card);
+            });
+        }
+
+        socket.on('connect', () => { statusEl.textContent = 'LIVE'; });
+        socket.on('disconnect', () => { statusEl.textContent = 'Disconnected'; });
+        socket.on('auction_state', (payload) => applyState(payload));
+        socket.on('sold_notice', (p) => {
+            showToast(`<strong>SOLD:</strong> ${p.player.name} (${p.player.rollNo}) to ${p.team.name} (${p.team.acronym}) for <strong>${p.price}</strong>`);
+        });
+        socket.on('error_message', (p) => {
+            showToast(`<strong>Notice:</strong> ${p?.message || 'Error'}`);
+        });
+
+        // initial state fallback
+        fetch('/api/state').then(r => r.json()).then(applyState).catch(() => {});
+    </script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# python cache files
+venv
+__pycache__
+
+# sensitive data files
+instance
+uploads
+data
+

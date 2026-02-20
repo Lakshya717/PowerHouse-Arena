@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Powerhouse Arena — Auction Dashboard</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="/">
+            {% if org_logo_url %}
+                <img src="{{ org_logo_url }}" alt="Organization logo" style="height:34px;width:auto;border-radius:8px;">
+            {% endif %}
+            <span>POWERHOUSE ARENA</span>
+        </a>
+        <div class="d-flex gap-2">
+            <a class="btn btn-outline-light" href="/display" target="_blank" rel="noopener">Big Screen</a>
+            <a class="btn btn-outline-light" href="/teams?tab=teams">Teams</a>
+            <a class="btn btn-outline-light" href="/bids">Bidding Logs</a>
+            <a class="btn btn-outline-light" href="/categories">Categories</a>
+            <button class="btn btn-outline-light" type="button" data-bs-toggle="modal" data-bs-target="#orgLogoModal">Logo</button>
+        </div>
+    </div>
+</nav>
+
+<!-- Organization Logo Modal -->
+<div class="modal fade" id="orgLogoModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Organization Logo</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                {% if org_logo_url %}
+                    <div class="mb-3">
+                        <div class="text-muted small mb-2">Current</div>
+                        <img src="{{ org_logo_url }}" alt="Current logo" class="img-fluid rounded" style="max-height:120px;">
+                    </div>
+                {% endif %}
+
+                <form action="/settings/logo" method="post" enctype="multipart/form-data" class="d-flex gap-2 align-items-center flex-wrap">
+                    <input type="file" class="form-control" name="logo" accept="image/*" required>
+                    <button class="btn btn-primary" type="submit">Upload</button>
+                </form>
+
+                {% if org_logo_url %}
+                    <hr>
+                    <form action="/settings/logo/clear" method="post" class="m-0">
+                        <button class="btn btn-outline-danger" type="submit" onclick="return confirm('Remove organization logo?')">Remove Logo</button>
+                    </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="container py-4">
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            <div class="mb-3">
+                {% for message in messages %}
+                    <div class="alert alert-primary mb-2" role="alert">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    <ul class="nav nav-tabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <a class="nav-link {% if tab == 'players' %}active{% endif %}" href="/?tab=players" role="tab">Players</a>
+        </li>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link {% if tab == 'teams' %}active{% endif %}" href="/?tab=teams" role="tab">Teams</a>
+        </li>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link {% if tab == 'auction' %}active{% endif %}" href="/?tab=auction" role="tab">Auction</a>
+        </li>
+    </ul>
+
+    <div class="tab-content bg-white border border-top-0 rounded-bottom p-3">
+
+        <!-- PLAYERS -->
+        <div class="tab-pane fade {% if tab == 'players' %}show active{% endif %}" id="players" role="tabpanel">
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Upload Player CSV</h5>
+                            <form action="/upload" method="post" enctype="multipart/form-data" class="d-flex gap-2 align-items-center flex-wrap">
+                                <input type="file" class="form-control" name="file" accept=".csv" required>
+                                <button class="btn btn-primary" type="submit">Upload & Parse</button>
+                            </form>
+                            <div class="text-muted small mt-2">Tip: CSV upload won’t overwrite existing roll numbers.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-lg-6">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Add Player (Manual)</h5>
+                            <form action="/players/add" method="post" enctype="multipart/form-data" class="row g-2">
+                                <div class="col-md-4">
+                                    <label class="form-label">Roll No</label>
+                                    <input class="form-control" name="roll_no" required>
+                                </div>
+                                <div class="col-md-8">
+                                    <label class="form-label">Name</label>
+                                    <input class="form-control" name="name" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Mobile No</label>
+                                    <input class="form-control" name="mobile_no" placeholder="Optional">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Category / Role</label>
+                                    <select class="form-select" name="category" required>
+                                        <option value="" selected>Select role</option>
+                                        {% for c in category_options %}
+                                            <option value="{{ c }}">{{ c }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Batting Hand</label>
+                                    <select class="form-select" name="batting_hand">
+                                        <option value="" selected>—</option>
+                                        <option value="Right">Right</option>
+                                        <option value="Left">Left</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Bowling Hand</label>
+                                    <select class="form-select" name="bowling_hand">
+                                        <option value="" selected>—</option>
+                                        <option value="Right">Right</option>
+                                        <option value="Left">Left</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Bowling Style</label>
+                                    <select class="form-select" name="bowling_style">
+                                        <option value="" selected>—</option>
+                                        <option value="Spin">Spin</option>
+                                        <option value="Pace">Pace</option>
+                                    </select>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Player Photo (optional)</label>
+                                    <input type="file" class="form-control" name="photo" accept="image/*">
+                                </div>
+                                <div class="col-12 d-flex justify-content-end">
+                                    <button class="btn btn-success" type="submit">Add Player</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <h5 class="card-title mb-0">Registered Players</h5>
+                                <div class="text-muted small">Total: {{ players|length }}</div>
+                            </div>
+                            <div class="row g-2 mt-2">
+                                <div class="col-md-4">
+                                    <label class="form-label">Filter by Category</label>
+                                    <select class="form-select" id="playerCategoryFilter">
+                                        <option value="" selected>All</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="table-responsive mt-3">
+                                <table class="table table-sm table-striped align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Photo</th>
+                                            <th>Name</th>
+                                            <th>Roll</th>
+                                            <th>Category</th>
+                                            <th>Bat</th>
+                                            <th>Bowl</th>
+                                            <th>Status</th>
+                                            <th>Team</th>
+                                            <th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for p in players %}
+                                        <tr data-category="{{ p.category|e }}">
+                                            <td style="width:70px;">
+                                                {% if p.photo_path %}
+                                                    <img src="{{ url_for('uploaded_file', filename=p.photo_path) }}" class="rounded" style="width:48px;height:48px;object-fit:cover;">
+                                                {% else %}
+                                                    <div class="bg-secondary-subtle rounded" style="width:48px;height:48px;"></div>
+                                                {% endif %}
+                                            </td>
+                                            <td class="fw-semibold">{{ p.name }}</td>
+                                            <td>{{ p.roll_no }}</td>
+                                            <td><span class="badge text-bg-light">{{ p.category }}</span></td>
+                                            <td>
+                                                {% if p.batting_hand %}
+                                                    <span class="badge {% if p.batting_hand == 'Left' %}text-bg-danger{% else %}text-bg-info{% endif %}">{{ p.batting_hand }}</span>
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if p.bowling_hand or p.bowling_style %}
+                                                    {% if p.bowling_hand %}
+                                                        <span class="badge {% if p.bowling_hand == 'Left' %}text-bg-danger{% else %}text-bg-info{% endif %}">{{ p.bowling_hand }}</span>
+                                                    {% endif %}
+                                                    {% if p.bowling_style %}
+                                                        <span class="badge text-bg-secondary">{{ p.bowling_style }}</span>
+                                                    {% endif %}
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if p.is_captain %}
+                                                    <span class="badge text-bg-dark">CAPTAIN</span>
+                                                {% elif p.is_sold or p.auction_tag == 'SOLD' %}
+                                                    <span class="badge text-bg-success">SOLD ({{ p.sold_price }})</span>
+                                                {% elif p.auction_tag == 'UNSOLD' %}
+                                                    <span class="badge text-bg-warning">UNSOLD</span>
+                                                {% else %}
+                                                    <span class="badge text-bg-secondary">PENDING</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if p.team %}
+                                                    <span class="badge text-bg-primary">{{ p.team.acronym }}</span>
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                            <td class="text-nowrap">
+                                                <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editPlayer{{ p.id }}">Edit</button>
+                                                <form action="/players/{{ p.id }}/delete" method="post" class="d-inline">
+                                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete player?')">Delete</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+
+                                        <div class="modal fade" id="editPlayer{{ p.id }}" tabindex="-1" aria-hidden="true">
+                                            <div class="modal-dialog modal-lg">
+                                                <div class="modal-content">
+                                                    <div class="modal-header">
+                                                        <h5 class="modal-title">Edit Player</h5>
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                    </div>
+                                                    <form action="/players/{{ p.id }}/update" method="post" enctype="multipart/form-data">
+                                                        <div class="modal-body">
+                                                            <div class="row g-2">
+                                                                <div class="col-md-4">
+                                                                    <label class="form-label">Roll No</label>
+                                                                    <input class="form-control" name="roll_no" value="{{ p.roll_no }}" required>
+                                                                </div>
+                                                                <div class="col-md-8">
+                                                                    <label class="form-label">Name</label>
+                                                                    <input class="form-control" name="name" value="{{ p.name }}" required>
+                                                                </div>
+                                                                <div class="col-md-6">
+                                                                    <label class="form-label">Mobile No</label>
+                                                                    <input class="form-control" name="mobile_no" value="{{ p.mobile_no }}">
+                                                                </div>
+                                                                <div class="col-md-6">
+                                                                    <label class="form-label">Category / Role</label>
+                                                                    <select class="form-select" name="category" required>
+                                                                        <option value="">Select role</option>
+                                                                        {% for c in category_options %}
+                                                                            <option value="{{ c }}" {% if p.category == c %}selected{% endif %}>{{ c }}</option>
+                                                                        {% endfor %}
+                                                                    </select>
+                                                                </div>
+                                                                <div class="col-md-4">
+                                                                    <label class="form-label">Batting Hand</label>
+                                                                    <select class="form-select" name="batting_hand">
+                                                                        <option value="" {% if not p.batting_hand %}selected{% endif %}>—</option>
+                                                                        <option value="Right" {% if p.batting_hand == 'Right' %}selected{% endif %}>Right</option>
+                                                                        <option value="Left" {% if p.batting_hand == 'Left' %}selected{% endif %}>Left</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div class="col-md-4">
+                                                                    <label class="form-label">Bowling Hand</label>
+                                                                    <select class="form-select" name="bowling_hand">
+                                                                        <option value="" {% if not p.bowling_hand %}selected{% endif %}>—</option>
+                                                                        <option value="Right" {% if p.bowling_hand == 'Right' %}selected{% endif %}>Right</option>
+                                                                        <option value="Left" {% if p.bowling_hand == 'Left' %}selected{% endif %}>Left</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div class="col-md-4">
+                                                                    <label class="form-label">Bowling Style</label>
+                                                                    <select class="form-select" name="bowling_style">
+                                                                        <option value="" {% if not p.bowling_style %}selected{% endif %}>—</option>
+                                                                        <option value="Spin" {% if p.bowling_style == 'Spin' %}selected{% endif %}>Spin</option>
+                                                                        <option value="Pace" {% if p.bowling_style == 'Pace' %}selected{% endif %}>Pace</option>
+                                                                    </select>
+                                                                </div>
+                                                                <div class="col-12">
+                                                                    <label class="form-label">Replace Photo (optional)</label>
+                                                                    <input type="file" class="form-control" name="photo" accept="image/*">
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div class="modal-footer">
+                                                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                            <button type="submit" class="btn btn-primary">Save</button>
+                                                        </div>
+                                                    </form>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TEAMS -->
+        <div class="tab-pane fade {% if tab == 'teams' %}show active{% endif %}" id="teams" role="tabpanel">
+            <div class="row g-3">
+                <div class="col-lg-5">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Add Team</h5>
+                            <form action="/teams/add" method="post" enctype="multipart/form-data" class="row g-2">
+                                <div class="col-12">
+                                    <label class="form-label">Team Name</label>
+                                    <input class="form-control" name="name" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Acronym</label>
+                                    <input class="form-control" name="acronym" required>
+                                </div>
+                                <div class="col-md-8">
+                                    <label class="form-label">Budget</label>
+                                    <input type="number" class="form-control" name="budget" value="10000" required>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Captain (optional)</label>
+                                    <select class="form-select" name="captain_player_id">
+                                        <option value="" selected>—</option>
+                                        {% for p in players %}
+                                            <option value="{{ p.id }}">{{ p.name }} ({{ p.roll_no }})</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Team Photo (optional)</label>
+                                    <input type="file" class="form-control" name="photo" accept="image/*">
+                                </div>
+                                <div class="col-12 d-flex justify-content-end">
+                                    <button class="btn btn-success" type="submit">Create Team</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-lg-7">
+                    <div class="card">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <h5 class="card-title mb-0">Teams</h5>
+                                <div class="d-flex gap-2 align-items-center">
+                                    <a class="btn btn-sm btn-outline-secondary" href="/teams/archived">Archived Teams</a>
+                                    <div class="text-muted small">Total: {{ teams|length }}</div>
+                                </div>
+                            </div>
+                            <div class="table-responsive mt-3">
+                                <table class="table table-sm table-striped align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Photo</th>
+                                            <th>Team</th>
+                                            <th>Captain</th>
+                                            <th>Players</th>
+                                            <th>Used</th>
+                                            <th>Remaining</th>
+                                            <th>Roster</th>
+                                            <th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for t in teams %}
+                                        <tr>
+                                            <td style="width:70px;">
+                                                {% if t.photo_path %}
+                                                    <img src="{{ url_for('uploaded_file', filename=t.photo_path) }}" class="rounded" style="width:48px;height:48px;object-fit:cover;">
+                                                {% else %}
+                                                    <div class="bg-secondary-subtle rounded" style="width:48px;height:48px;"></div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <div class="fw-semibold">{{ t.name }}</div>
+                                                <div class="text-muted small">{{ t.acronym }}</div>
+                                            </td>
+                                            <td>
+                                                {% if t.captain_player %}
+                                                    {{ t.captain_player.name }}
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>{{ t.players|length }}</td>
+                                            <td>{{ t.budget_used }}</td>
+                                            <td class="fw-bold {% if (t.budget - t.budget_used) < 0 %}text-danger{% else %}text-success{% endif %}">
+                                                {{ t.budget - t.budget_used }}
+                                            </td>
+                                            <td>
+                                                <button class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#roster{{ t.id }}">View</button>
+                                            </td>
+                                            <td class="text-nowrap">
+                                                <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editTeam{{ t.id }}">Edit</button>
+                                                <form action="/teams/{{ t.id }}/delete" method="post" class="d-inline">
+                                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete team? This will permanently delete the team and remove its bids/history, and unassign/reset its players.')">Delete</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                        <tr class="collapse" id="roster{{ t.id }}">
+                                            <td colspan="8">
+                                                <div class="row g-2">
+                                                    {% for p in t.players %}
+                                                        <div class="col-md-6 col-lg-4">
+                                                            <div class="border rounded p-2">
+                                                                <div class="fw-semibold">{{ p.name }}</div>
+                                                                <div class="text-muted small">{{ p.roll_no }} • {{ p.category }}</div>
+                                                                <div class="mt-1">
+                                                                    {% if p.is_captain %}
+                                                                        <span class="badge text-bg-dark">CAPTAIN</span>
+                                                                    {% elif p.is_sold or p.auction_tag == 'SOLD' %}
+                                                                        <span class="badge text-bg-success">SOLD {{ p.sold_price }}</span>
+                                                                    {% else %}
+                                                                        <span class="badge text-bg-secondary">IN TEAM</span>
+                                                                    {% endif %}
+                                                                </div>
+
+                                                                {% if (not p.is_captain) and (p.is_sold or p.auction_tag == 'SOLD') %}
+                                                                    <div class="mt-2">
+                                                                        <form action="/teams/{{ t.id }}/refund_player/{{ p.id }}" method="post" class="d-inline">
+                                                                            <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Remove this player from {{ t.acronym }} and refund {{ p.sold_price }} points back to the purse?')">Remove + Refund</button>
+                                                                        </form>
+                                                                    </div>
+                                                                {% endif %}
+                                                            </div>
+                                                        </div>
+                                                    {% else %}
+                                                        <div class="text-muted">No players assigned yet.</div>
+                                                    {% endfor %}
+                                                </div>
+                                            </td>
+                                        </tr>
+
+                                        <div class="modal fade" id="editTeam{{ t.id }}" tabindex="-1" aria-hidden="true">
+                                            <div class="modal-dialog modal-lg">
+                                                <div class="modal-content">
+                                                    <div class="modal-header">
+                                                        <h5 class="modal-title">Edit Team</h5>
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                    </div>
+                                                    <form action="/teams/{{ t.id }}/update" method="post" enctype="multipart/form-data">
+                                                        <div class="modal-body">
+                                                            <div class="row g-2">
+                                                                <div class="col-12">
+                                                                    <label class="form-label">Team Name</label>
+                                                                    <input class="form-control" name="name" value="{{ t.name }}" required>
+                                                                </div>
+                                                                <div class="col-md-4">
+                                                                    <label class="form-label">Acronym</label>
+                                                                    <input class="form-control" name="acronym" value="{{ t.acronym }}" required>
+                                                                </div>
+                                                                <div class="col-md-8">
+                                                                    <label class="form-label">Budget</label>
+                                                                    <input type="number" class="form-control" name="budget" value="{{ t.budget }}" required>
+                                                                </div>
+                                                                <div class="col-12">
+                                                                    <label class="form-label">Captain (optional)</label>
+                                                                    <select class="form-select" name="captain_player_id">
+                                                                        <option value="" {% if not t.captain_player_id %}selected{% endif %}>—</option>
+                                                                        {% for p in players %}
+                                                                            <option value="{{ p.id }}" {% if t.captain_player_id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.roll_no }})</option>
+                                                                        {% endfor %}
+                                                                    </select>
+                                                                </div>
+                                                                <div class="col-12">
+                                                                    <label class="form-label">Replace Team Photo (optional)</label>
+                                                                    <input type="file" class="form-control" name="photo" accept="image/*">
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div class="modal-footer">
+                                                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                                                            <button type="submit" class="btn btn-primary">Save</button>
+                                                        </div>
+                                                    </form>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- AUCTION -->
+        <div class="tab-pane fade {% if tab == 'auction' %}show active{% endif %}" id="auction" role="tabpanel">
+            <div id="err" class="alert alert-danger d-none" role="alert"></div>
+
+            <div class="row g-3">
+                <div class="col-lg-5">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Start Auction</h5>
+                            <div class="row g-2">
+                                <div class="col-12">
+                                    <label class="form-label">Category (system will pick player)</label>
+                                    <div class="row g-2">
+                                        <div class="col-md-6">
+                                            <select id="auctionCategory" class="form-select">
+                                                <option value="" selected>All categories</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-6 d-flex gap-2">
+                                            <button class="btn btn-outline-secondary w-100" type="button" onclick="clearAuctionFilter()">Clear</button>
+                                        </div>
+                                    </div>
+                                    <div class="text-muted small mt-1">Captains, sold, and assigned players are excluded.</div>
+                                    <div class="text-muted small" id="poolInfo">Pending: — • Unsold queued: —</div>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Base price</label>
+                                    <input id="basePrice" type="number" class="form-control" value="500" min="0">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Min increment</label>
+                                    <input id="minIncrement" type="number" class="form-control" value="50" min="1">
+                                </div>
+                                <div class="col-12 d-flex justify-content-end">
+                                    <button class="btn btn-primary" onclick="startRandomAuction()">Start Next Player</button>
+                                </div>
+                            </div>
+
+                            <hr>
+
+                            <h5 class="card-title">Controls</h5>
+                            <div class="d-flex gap-2 flex-wrap">
+                                <button class="btn btn-success" onclick="sellPlayer()">Sell</button>
+                                <button class="btn btn-danger" onclick="markUnsold()">Unsold / Stop</button>
+                                <button class="btn btn-outline-secondary" onclick="refreshState()">Refresh</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card mt-3">
+                        <div class="card-body">
+                            <h5 class="card-title">Live Auction</h5>
+                            <div class="text-muted">Player</div>
+                            <div class="fs-5 fw-bold" id="curPlayer">No active auction</div>
+                            <div class="text-muted mt-2">Leading Team</div>
+                            <div class="fs-5 fw-bold" id="curTeam">—</div>
+                            <div class="text-muted mt-2">Current Bid</div>
+                            <div class="display-6 fw-bold" id="curBid">0</div>
+                            <div class="text-muted mt-2">Increment</div>
+                            <div class="input-group">
+                                <input id="quickInc" type="number" class="form-control" value="50" min="1">
+                                <button class="btn btn-outline-secondary" onclick="resetIncToMin()">Reset to min</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card mt-3">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <h5 class="card-title mb-0">Unsold Queue</h5>
+                                <div class="d-flex align-items-center gap-2">
+                                    <form action="/players/unsold/reset" method="post" class="d-inline" onsubmit="return confirm('Reset UNSOLD players back to PENDING?\n\nThis will clear the UNSOLD queue and move those players back into the main (pending) pool, so they can be auctioned again.\n\nProceed only if you are sure.');">
+                                        <button class="btn btn-sm btn-outline-warning" type="submit">Reset Unsold</button>
+                                    </form>
+                                    <div class="text-muted small" id="unsoldCount">0</div>
+                                </div>
+                            </div>
+                            <div class="mt-3" style="max-height: 220px; overflow:auto;">
+                                <ul class="list-group" id="unsoldQueue"></ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-lg-7">
+                    <div class="card">
+                        <div class="card-body">
+                            <h5 class="card-title">Bid Buttons</h5>
+                            <div class="row g-2">
+                                {% for t in teams %}
+                                    {% if not t.is_archived %}
+                                    <div class="col-md-6">
+                                        <button type="button" class="btn btn-outline-primary w-100 d-flex justify-content-between bid-btn" data-teamid="{{ t.id }}">
+                                            <span class="fw-bold">{{ t.acronym }}</span>
+                                            <span>+bid</span>
+                                        </button>
+                                    </div>
+                                    {% endif %}
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card mt-3">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <h5 class="card-title mb-0">Bid History (full)</h5>
+                                <div class="d-flex gap-2 align-items-center">
+                                    <button class="btn btn-sm btn-outline-danger" type="button" onclick="undoLastBid()">Undo Last</button>
+                                    <div class="text-muted small" id="histCount">0</div>
+                                </div>
+                            </div>
+                            <div class="mt-3" style="max-height: 360px; overflow:auto;" id="histBox">
+                                <ul class="list-group" id="hist"></ul>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    const socket = io();
+    let lastTeams = [];
+    let lastAuction = null;
+    let lastCategories = [];
+
+    function showError(message) {
+        const el = document.getElementById('err');
+        if (!message) {
+            el.classList.add('d-none');
+            el.textContent = '';
+            return;
+        }
+        el.classList.remove('d-none');
+        el.textContent = message;
+    }
+
+    function applyHistory(bids) {
+        const ul = document.getElementById('hist');
+        const box = document.getElementById('histBox');
+        const count = document.getElementById('histCount');
+        ul.innerHTML = '';
+        const orig = bids || [];
+        const all = orig.slice().sort((a, b) => (b.id || 0) - (a.id || 0)); // newest first
+        const mostRecentId = all.length ? all[0].id : null;
+
+        all.forEach((b) => {
+            const li = document.createElement('li');
+            li.className = 'list-group-item d-flex justify-content-between align-items-center gap-2';
+            const left = document.createElement('div');
+            left.innerHTML = `<div class="fw-semibold">${b.teamAcronym}</div><div class="text-muted small">${new Date(b.at).toLocaleTimeString()}</div>`;
+
+            const right = document.createElement('div');
+            right.className = 'd-flex gap-2 align-items-center';
+            right.innerHTML = `<span class="badge text-bg-dark">${b.amount}</span>`;
+
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-sm btn-outline-danger';
+            btn.textContent = 'Undo';
+            btn.disabled = !(mostRecentId && b.id === mostRecentId);
+            btn.onclick = () => undoBid(b.id);
+            right.appendChild(btn);
+
+            li.appendChild(left);
+            li.appendChild(right);
+            ul.appendChild(li);
+        });
+        count.textContent = `${all.length} bids`;
+        // Keep newest visible
+        box.scrollTop = 0;
+    }
+
+    async function fetchFullHistory(auctionId) {
+        if (!auctionId) return [];
+        const res = await fetch(`/api/auction/${auctionId}/bids`);
+        const payload = await res.json();
+        return payload.bids || [];
+    }
+
+    function syncCategoryFilters() {
+        const cats = lastCategories || [];
+
+        const playersSelect = document.getElementById('playerCategoryFilter');
+        if (playersSelect && playersSelect.options.length <= 1) {
+            cats.forEach((c) => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.textContent = c;
+                playersSelect.appendChild(opt);
+            });
+        }
+
+        const auctionSelect = document.getElementById('auctionCategory');
+        if (auctionSelect && auctionSelect.options.length <= 1) {
+            cats.forEach((c) => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.textContent = c;
+                auctionSelect.appendChild(opt);
+            });
+        }
+    }
+
+    function clearAuctionFilter() {
+        const cat = document.getElementById('auctionCategory');
+        if (cat) cat.value = '';
+    }
+
+    function applyPlayerTableFilter() {
+        const cat = document.getElementById('playerCategoryFilter')?.value || '';
+        document.querySelectorAll('tr[data-category]').forEach((tr) => {
+            const rowCat = tr.getAttribute('data-category') || '';
+            tr.style.display = (!cat || rowCat === cat) ? '' : 'none';
+        });
+    }
+
+    function updateBidButtonStates() {
+        const buttons = Array.from(document.querySelectorAll('.bid-btn'));
+        const inc = parseInt(document.getElementById('quickInc')?.value || '0', 10);
+        const hasAuction = !!(lastAuction && lastAuction.id);
+        const current = hasAuction ? parseInt(lastAuction.currentBid || '0', 10) : 0;
+        buttons.forEach((b) => {
+            const id = parseInt(b.dataset.teamid || '0', 10);
+            const team = (lastTeams || []).find(t => t.id === id);
+            const remaining = team ? parseInt(team.remaining || '0', 10) : 0;
+            const next = current + (inc > 0 ? inc : 0);
+            const disable = !hasAuction || inc <= 0 || next > remaining;
+            b.disabled = disable;
+        });
+    }
+
+    function applyState(payload) {
+        showError('');
+        lastTeams = payload?.teams || [];
+        lastCategories = payload?.categories || [];
+        lastAuction = payload?.auction || null;
+
+        const pools = payload?.pools || {};
+        const poolInfo = document.getElementById('poolInfo');
+        if (poolInfo) {
+            const p = (pools.pending ?? '—');
+            const u = (pools.unsold ?? '—');
+            poolInfo.textContent = `Pending: ${p} • Unsold queued: ${u}`;
+        }
+
+        const uq = document.getElementById('unsoldQueue');
+        const uc = document.getElementById('unsoldCount');
+        if (uq) {
+            uq.innerHTML = '';
+            const items = payload?.unsoldQueue || [];
+            if (uc) uc.textContent = `${items.length}`;
+            if (!items.length) {
+                const li = document.createElement('li');
+                li.className = 'list-group-item text-muted';
+                li.textContent = '—';
+                uq.appendChild(li);
+            } else {
+                items.forEach((p) => {
+                    const li = document.createElement('li');
+                    li.className = 'list-group-item d-flex justify-content-between align-items-center gap-2';
+                    li.innerHTML = `<div class="fw-semibold">${p.name} <span class="text-muted">(${p.rollNo})</span></div><span class="badge text-bg-light">${p.category}</span>`;
+                    uq.appendChild(li);
+                });
+            }
+        }
+
+        syncCategoryFilters();
+        applyPlayerTableFilter();
+        updateBidButtonStates();
+
+        if (!payload || !payload.hasActiveAuction) {
+            document.getElementById('curPlayer').textContent = 'No active auction';
+            document.getElementById('curTeam').textContent = '—';
+            document.getElementById('curBid').textContent = '0';
+            applyHistory([]);
+            return;
+        }
+        const a = payload.auction;
+        document.getElementById('curPlayer').textContent = `${a.player.name} (${a.player.rollNo}) — ${a.player.category}`;
+        document.getElementById('curTeam').textContent = a.leadingTeam ? `${a.leadingTeam.name} (${a.leadingTeam.acronym})` : '—';
+        document.getElementById('curBid').textContent = a.currentBid;
+
+        const quick = document.getElementById('quickInc');
+        if (!quick.dataset.touched) {
+            quick.value = a.minIncrement;
+        }
+
+        // Full history for admin (not limited)
+        fetchFullHistory(a.id).then(applyHistory).catch(() => applyHistory(a.bids || []));
+        updateBidButtonStates();
+    }
+
+    function undoLastBid() {
+        socket.emit('undo_last_bid');
+    }
+
+    function undoBid(bidId) {
+        socket.emit('undo_bid', { bidId });
+    }
+
+    socket.on('auction_state', (payload) => applyState(payload));
+    socket.on('error_message', (payload) => {
+        showError(payload?.message || 'Error');
+        // Re-sync in case we did an optimistic update.
+        refreshState();
+    });
+
+    const quickInc = document.getElementById('quickInc');
+    if (quickInc) {
+        quickInc.addEventListener('input', (e) => {
+            e.target.dataset.touched = '1';
+            updateBidButtonStates();
+        });
+    }
+
+    const auctionCat = document.getElementById('auctionCategory');
+    if (auctionCat) {
+        auctionCat.addEventListener('change', () => {
+            applyAuctionFilter();
+        });
+    }
+
+    const playerCat = document.getElementById('playerCategoryFilter');
+    if (playerCat) {
+        playerCat.addEventListener('change', () => {
+            applyPlayerTableFilter();
+        });
+    }
+
+    function resetIncToMin() {
+        const quick = document.getElementById('quickInc');
+        if (quick) delete quick.dataset.touched;
+        refreshState();
+    }
+
+    function startAuction() {
+        // kept for possible future admin override
+        showError('Direct player selection is disabled. Use Start Random Player.');
+    }
+
+    function startRandomAuction() {
+        const category = document.getElementById('auctionCategory')?.value || '';
+        const basePrice = document.getElementById('basePrice')?.value;
+        const minIncrement = document.getElementById('minIncrement')?.value;
+        socket.emit('start_random_auction', { category, basePrice, minIncrement });
+    }
+
+    function bid(teamId) {
+        const incRaw = document.getElementById('quickInc')?.value;
+        const inc = parseInt(incRaw || '0', 10);
+        if (!lastAuction || !lastAuction.id) {
+            showError('No active auction');
+            return;
+        }
+        if (!inc || inc <= 0) {
+            showError('Increment must be > 0');
+            return;
+        }
+
+        // Instant UI update (optimistic) so it feels snappy.
+        const team = (lastTeams || []).find(t => t.id === teamId);
+        const current = parseInt(lastAuction.currentBid || '0', 10);
+        const next = current + inc;
+
+        // If we already know it's unaffordable, block locally too.
+        if (team && next > parseInt(team.remaining || '0', 10)) {
+            showError(`${team.acronym} doesn't have enough purse for ${next} (remaining ${team.remaining})`);
+            return;
+        }
+
+        lastAuction.currentBid = next;
+        lastAuction.leadingTeam = team ? { id: team.id, name: team.name, acronym: team.acronym } : lastAuction.leadingTeam;
+        document.getElementById('curBid').textContent = String(next);
+        document.getElementById('curTeam').textContent = team ? `${team.name} (${team.acronym})` : '—';
+        updateBidButtonStates();
+
+        // Send to server (source of truth + broadcasts to big screen).
+        socket.emit('bid_increment', { teamId, increment: inc });
+    }
+
+    // Bind bid buttons (keeps templates free of Jinja-in-onclick)
+    document.querySelectorAll('.bid-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const teamId = Number(btn.dataset.teamid);
+            bid(teamId);
+        });
+    });
+
+    function sellPlayer() {
+        socket.emit('sell_player');
+    }
+
+    function markUnsold() {
+        socket.emit('mark_unsold');
+    }
+
+    async function refreshState() {
+        const res = await fetch('/api/state');
+        const payload = await res.json();
+        applyState(payload);
+    }
+
+    refreshState();
+</script>
+
+</body>
+</html>
