@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scoreboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='scoreboard.css') }}" />
+</head>
+<body>
+  <div class="wrap">
+    <h1>Cricket Scoreboard</h1>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="flash">
+          {% for m in messages %}<div>{{ m }}</div>{% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <section class="card">
+      <h2>Create match</h2>
+      <form method="post" action="{{ url_for('create_match') }}" class="grid">
+        <label>
+          Title (optional)
+          <input name="title" placeholder="e.g. Semifinal 1" />
+        </label>
+
+        <label>
+          Team 1
+          <select name="team1_id" required>
+            <option value="">Select</option>
+            {% for t in teams %}
+              <option value="{{ t.id }}">{{ t.name }} ({{ t.acronym }})</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Team 2
+          <select name="team2_id" required>
+            <option value="">Select</option>
+            {% for t in teams %}
+              <option value="{{ t.id }}">{{ t.name }} ({{ t.acronym }})</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Batting first
+          <select name="batting_first_team_id" required>
+            <option value="">Select</option>
+            {% for t in teams %}
+              <option value="{{ t.id }}">{{ t.name }} ({{ t.acronym }})</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          Overs limit (optional)
+          <input name="overs_limit" inputmode="numeric" placeholder="20" />
+        </label>
+
+        <div class="row">
+          <button type="submit">Create</button>
+        </div>
+      </form>
+      <p class="hint">Note: pick the same teams in Team 1/2 and Batting first; Batting first must match one of the selected teams.</p>
+    </section>
+
+    <section class="card">
+      <h2>Recent matches</h2>
+      {% if matches %}
+        <table class="table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Title</th>
+              <th>Status</th>
+              <th>Links</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for m in matches %}
+              <tr>
+                <td>{{ m.id }}</td>
+                <td>
+                  {{ m.title
+                     or ((teams_by_id.get(m.team1_id).acronym if teams_by_id.get(m.team1_id) else (m.team1_id|string))
+                         ~ ' vs '
+                         ~ (teams_by_id.get(m.team2_id).acronym if teams_by_id.get(m.team2_id) else (m.team2_id|string)))
+                  }}
+                </td>
+                <td>{{ m.status }}</td>
+                <td>
+                  <a href="{{ url_for('admin_match', match_id=m.id) }}">Admin</a>
+                  &middot;
+                  <a href="{{ url_for('overlay', match_id=m.id) }}" target="_blank">Overlay</a>
+                  &middot;
+                  <a href="{{ url_for('public', match_id=m.id) }}" target="_blank">Public</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="hint">No matches yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Score · Match {{ match.id }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='scoreboard.css') }}" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Live Score</h1>
+        <div class="sub">Match {{ match.id }}</div>
+      </div>
+      <div class="links">
+        <a href="{{ url_for('overlay', match_id=match.id) }}" target="_blank">Overlay</a>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="scoreline">
+        <div class="big" id="headline">Loading…</div>
+        <div class="big" id="overs">—</div>
+        <div class="big" id="target" hidden></div>
+      </div>
+      <div class="grid2">
+        <div>
+          <div class="label">Striker</div>
+          <div class="value" id="striker">—</div>
+        </div>
+        <div>
+          <div class="label">Non-striker</div>
+          <div class="value" id="non">—</div>
+        </div>
+        <div>
+          <div class="label">Bowler</div>
+          <div class="value" id="bowler">—</div>
+        </div>
+        <div>
+          <div class="label">Extras</div>
+          <div class="value" id="extras">—</div>
+        </div>
+      </div>
+      <p class="hint">Auto-updates live. Share this page with viewers.</p>
+    </section>
+  </div>
+
+  <script>
+    const matchId = {{ match.id }};
+    const elHeadline = document.getElementById('headline');
+    const elOvers = document.getElementById('overs');
+    const elTarget = document.getElementById('target');
+    const elStriker = document.getElementById('striker');
+    const elNon = document.getElementById('non');
+    const elBowler = document.getElementById('bowler');
+    const elExtras = document.getElementById('extras');
+
+    function render(state) {
+      const inn = state && state.innings;
+      if (!inn) {
+        elHeadline.textContent = 'No innings started yet';
+        elOvers.textContent = '—';
+        elTarget.hidden = true;
+        elStriker.textContent = '—';
+        elNon.textContent = '—';
+        elBowler.textContent = '—';
+        elExtras.textContent = '—';
+        return;
+      }
+
+      elHeadline.textContent = `${inn.battingTeamName}: ${inn.runs}/${inn.wickets}`;
+      elOvers.textContent = `Overs ${inn.overs}`;
+
+      if (inn.target) {
+        elTarget.hidden = false;
+        elTarget.textContent = `Target ${inn.target}`;
+      } else {
+        elTarget.hidden = true;
+      }
+
+      elStriker.textContent = (inn.striker && inn.striker.name ? inn.striker.name : '-') + ' *';
+      elNon.textContent = inn.nonStriker && inn.nonStriker.name ? inn.nonStriker.name : '-';
+      elBowler.textContent = inn.bowler && inn.bowler.name ? inn.bowler.name : '-';
+      elExtras.textContent = `Wd ${inn.wides} · Nb ${inn.noBalls} · B ${inn.byes} · Lb ${inn.legByes}`;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch(`/api/match/${matchId}/state`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const state = await res.json();
+        render(state);
+      } catch (e) {
+        // Ignore transient network errors.
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

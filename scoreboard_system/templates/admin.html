@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin · Match {{ match.id }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='scoreboard.css') }}" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Admin</h1>
+        <div class="sub">Match {{ match.id }} · {{ state.match.title }}</div>
+      </div>
+      <div class="links">
+        <a href="{{ url_for('home') }}">All matches</a>
+        <a href="{{ url_for('overlay', match_id=match.id) }}" target="_blank">Overlay</a>
+        <a href="{{ url_for('public', match_id=match.id) }}" target="_blank">Public</a>
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="flash">
+          {% for m in messages %}<div>{{ m }}</div>{% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <section class="card">
+      <h2>OBS browser source URLs</h2>
+      <div class="mono">Overlay: {{ overlay_url }}</div>
+      <div class="mono">Public: {{ public_url }}</div>
+      <p class="hint">Tip: in OBS add a Browser Source and paste the Overlay URL.</p>
+    </section>
+
+    <section class="card">
+      <h2>Current scoreboard</h2>
+      {% if state.innings %}
+        <div class="scoreline">
+          <div class="big">{{ state.innings.battingTeamAcronym }} {{ state.innings.runs }}/{{ state.innings.wickets }}</div>
+          <div class="big">Overs {{ state.innings.overs }}</div>
+          {% if state.innings.target %}
+            <div class="big">Target {{ state.innings.target }}</div>
+          {% endif %}
+        </div>
+        <div class="grid2">
+          <div>
+            <div class="label">Striker</div>
+            <div class="value">{{ state.innings.striker.name or '-' }}</div>
+          </div>
+          <div>
+            <div class="label">Non-striker</div>
+            <div class="value">{{ state.innings.nonStriker.name or '-' }}</div>
+          </div>
+          <div>
+            <div class="label">Bowler</div>
+            <div class="value">{{ state.innings.bowler.name or '-' }}</div>
+          </div>
+          <div>
+            <div class="label">Extras</div>
+            <div class="value">Wd {{ state.innings.wides }} · Nb {{ state.innings.noBalls }} · B {{ state.innings.byes }} · Lb {{ state.innings.legByes }}</div>
+          </div>
+        </div>
+      {% else %}
+        <p class="hint">No innings started yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Start innings</h2>
+      <form method="post" action="{{ url_for('start_innings', match_id=match.id) }}" class="grid">
+        <input type="hidden" name="innings_no" value="{{ 1 if not innings else (2 if innings.innings_no == 1 else 2) }}" />
+        <label>
+          Batting team
+          <select name="batting_team_id" required>
+            <option value="{{ startable_batting_team_id }}">{{ teams[startable_batting_team_id].name }} ({{ teams[startable_batting_team_id].acronym }})</option>
+          </select>
+        </label>
+        <label>
+          Bowling team
+          <select name="bowling_team_id" required>
+            <option value="{{ startable_bowling_team_id }}">{{ teams[startable_bowling_team_id].name }} ({{ teams[startable_bowling_team_id].acronym }})</option>
+          </select>
+        </label>
+        <label>
+          Striker
+          <select name="striker_player_id">
+            <option value="">-</option>
+            {% for p in batters %}
+              <option value="{{ p.id }}">{{ p.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          Non-striker
+          <select name="non_striker_player_id">
+            <option value="">-</option>
+            {% for p in batters %}
+              <option value="{{ p.id }}">{{ p.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          Opening bowler
+          <select name="bowler_player_id">
+            <option value="">-</option>
+            {% for p in bowlers %}
+              <option value="{{ p.id }}">{{ p.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="row">
+          <button type="submit">Start innings</button>
+          {% if target_for_next %}<span class="hint">(2nd innings target will be {{ target_for_next }})</span>{% endif %}
+        </div>
+      </form>
+    </section>
+
+    {% if innings %}
+      <section class="card">
+        <h2>Live controls (Innings {{ innings.innings_no }})</h2>
+
+        <div class="controls">
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}">
+            <input type="hidden" name="action" value="RUNS" />
+            <div class="btnrow">
+              {% for r in [0,1,2,3,4,6] %}
+                <button name="runs" value="{{ r }}" type="submit">{{ r }}</button>
+              {% endfor %}
+              <button name="runs" value="5" type="submit">5</button>
+            </div>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="WIDE" />
+            <label class="mini">
+              Wide runs
+              <input name="wide_runs" value="1" inputmode="numeric" class="small" />
+            </label>
+            <button type="submit">Wide</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="NOBALL" />
+            <label class="mini">
+              No-ball bat runs
+              <input name="bat_runs" value="0" inputmode="numeric" class="small" />
+            </label>
+            <button type="submit">No-ball</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="BYE" />
+            <label class="mini">
+              Byes
+              <input name="bye_runs" value="1" inputmode="numeric" class="small" />
+            </label>
+            <button type="submit">Bye</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="LEGBYE" />
+            <label class="mini">
+              Leg-byes
+              <input name="legbye_runs" value="1" inputmode="numeric" class="small" />
+            </label>
+            <button type="submit">Leg-bye</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="WICKET" />
+            <label class="mini">
+              Out
+              <select name="out_player_id" class="small">
+                <option value="">Select</option>
+                <option value="{{ innings.striker_player_id }}">Striker: {{ state.innings.striker.name }}</option>
+                <option value="{{ innings.non_striker_player_id }}">Non-striker: {{ state.innings.nonStriker.name }}</option>
+              </select>
+            </label>
+            <label class="mini">
+              Next batter
+              <select name="next_batter_id" class="small">
+                <option value="">-</option>
+                {% for p in active_batters %}
+                  <option value="{{ p.id }}">{{ p.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit">Wicket</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="SWAP" />
+            <button type="submit">Swap strike</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="SET_BOWLER" />
+            <label class="mini">
+              Bowler
+              <select name="bowler_player_id" class="small">
+                <option value="">-</option>
+                {% for p in active_bowlers %}
+                  <option value="{{ p.id }}" {% if innings.bowler_player_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit">Set bowler</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="END_OVER" />
+            <label class="mini">
+              Next bowler
+              <select name="bowler_player_id" class="small">
+                <option value="">(keep)</option>
+                {% for p in active_bowlers %}
+                  <option value="{{ p.id }}">{{ p.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit">End over</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="UNDO" />
+            <button type="submit" class="warn">Undo</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="COMPLETE_INNINGS" />
+            <button type="submit">Complete innings</button>
+          </form>
+
+          <form method="post" action="{{ url_for('innings_action', innings_id=innings.id) }}" class="inline">
+            <input type="hidden" name="action" value="COMPLETE_MATCH" />
+            <button type="submit">Complete match</button>
+          </form>
+        </div>
+
+        {% if recent_events %}
+          <h3>Recent events</h3>
+          <ul class="events">
+            {% for e in recent_events %}
+              <li>#{{ e.id }} · {{ e.kind }} · {{ e.created_at.strftime('%H:%M:%S') }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </section>
+    {% endif %}
+  </div>
+</body>
+</html>

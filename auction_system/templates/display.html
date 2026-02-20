@@ -11,7 +11,25 @@
         /* 2 columns: left scrolls, right stays fixed for photo */
         .wrap { height: 100vh; display: grid; grid-template-columns: 1fr 420px; gap: 24px; padding: 32px; box-sizing: border-box; }
         .leftCol { min-width: 0; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
-        .rightCol { position: sticky; top: 0; height: calc(100vh - 64px); align-self: start; }
+        .rightCol { position: sticky; top: 0; height: calc(100vh - 64px); align-self: start; display: flex; flex-direction: column; gap: 12px; }
+
+        /* Photo collapse */
+        body.photoCollapsed .wrap { grid-template-columns: 1fr 54px; }
+        body.photoCollapsed .playerPhotoHero { display: none !important; }
+
+        .photoBar { display: flex; justify-content: flex-end; }
+        .photoToggleBtn {
+            width: 44px;
+            height: 44px;
+            border-radius: 14px;
+            background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.12);
+            color: #fff;
+            font-size: 22px;
+            font-weight: 900;
+            cursor: pointer;
+        }
+        .photoToggleBtn:focus { outline: 2px solid rgba(255,255,255,0.35); outline-offset: 2px; }
 
         .top { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; }
         .brandRow { display:flex; align-items:center; gap: 14px; }
@@ -36,6 +54,37 @@
         .toast { position: fixed; bottom: 30px; left: 30px; right: 30px; padding: 18px 22px; border-radius: 14px; background: rgba(40,167,69,0.15); border: 1px solid rgba(40,167,69,0.5); display: none; }
         .toast strong { font-size: 22px; }
 
+        /* Hover popup for player details */
+        .playerPopup {
+            position: fixed;
+            z-index: 9999;
+            display: none;
+            width: 360px;
+            max-width: min(360px, calc(100vw - 24px));
+            background: rgba(11,16,32,0.92);
+            border: 1px solid rgba(255,255,255,0.16);
+            border-radius: 18px;
+            padding: 14px;
+            box-shadow: 0 18px 60px rgba(0,0,0,0.45);
+            backdrop-filter: blur(8px);
+        }
+        .playerPopupRow { display: grid; grid-template-columns: 110px 1fr; gap: 12px; align-items: start; }
+        .playerPopupImg {
+            width: 110px;
+            height: 130px;
+            border-radius: 14px;
+            object-fit: cover;
+            background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.12);
+        }
+        .playerPopupTitle { font-size: 20px; font-weight: 1000; line-height: 1.15; }
+        .playerPopupMeta { margin-top: 6px; color: #d5dbff; font-size: 14px; line-height: 1.35; }
+        .playerPopupBadges { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+        .badgePill { padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,0.10); font-size: 12px; letter-spacing: 0.4px; }
+        .badgeGood { background: rgba(40,167,69,0.18); border: 1px solid rgba(40,167,69,0.45); }
+        .badgeWarn { background: rgba(255,193,7,0.18); border: 1px solid rgba(255,193,7,0.45); }
+        .badgeDark { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.16); }
+
         .history { margin-top: 24px; }
         .historyList { margin-top: 10px; max-height: 260px; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); }
         .historyItem { display:flex; justify-content:space-between; padding: 12px 14px; background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 20px; }
@@ -47,10 +96,11 @@
         .teamLeft { display:flex; align-items:center; gap: 10px; }
         .teamLogo { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); }
         .teamSub { color:#b7c0ff; font-size: 14px; }
-        .teamList { margin-top: 10px; max-height: 240px; overflow: hidden; }
+        .teamList { margin-top: 10px; overflow: auto; padding-right: 6px; }
         .teamRow { display:flex; justify-content:space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
         .teamRow:last-child { border-bottom: none; }
         .pill { padding: 2px 10px; border-radius: 999px; background: rgba(255,255,255,0.10); font-size: 14px; }
+        .remainingPill { font-size: 30px; font-weight: 1000; padding: 6px 16px; letter-spacing: 0.6px; }
 
         /* Optional nicer scrollbars on big screens */
         .leftCol::-webkit-scrollbar { width: 10px; }
@@ -69,7 +119,6 @@
                         {% endif %}
                         <div class="title">POWERHOUSE ARENA — LIVE AUCTION</div>
                     </div>
-                    <div class="sub">Open <span class="muted">/auctioneer</span> to control bids</div>
                 </div>
                 <div class="sub" id="status">Connecting…</div>
             </div>
@@ -103,23 +152,155 @@
                 </div>
 
                 <div class="history">
-                    <div class="label">Teams & Sold Players</div>
+                    <div class="label">Teams & Players</div>
                     <div class="teamsGrid" id="teamsGrid"></div>
                 </div>
             </div>
         </div>
 
         <div class="rightCol">
+            <div class="photoBar">
+                <button
+                    id="photoToggle"
+                    type="button"
+                    class="photoToggleBtn"
+                    title="Toggle photo panel (Shortcut: P)"
+                    aria-label="Toggle photo panel (Shortcut: P)"
+                    aria-expanded="true"
+                >⟩</button>
+            </div>
             <img id="playerPhoto" class="playerPhotoHero" alt="Player photo" />
         </div>
     </div>
 
     <div class="toast" id="toast"></div>
+    <div class="playerPopup" id="playerPopup" aria-hidden="true"></div>
 
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
     <script>
         const socket = io();
         const statusEl = document.getElementById('status');
+
+        const playerPopup = document.getElementById('playerPopup');
+
+        function _escapeHtml(s) {
+            return String(s ?? '')
+                .replaceAll('&', '&amp;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;')
+                .replaceAll('"', '&quot;')
+                .replaceAll("'", '&#39;');
+        }
+
+        function _playerStatusLabel(p) {
+            if (p?.isCaptain) return 'CAPTAIN';
+            if (p?.isSold) return `SOLD ${p?.soldPrice ?? ''}`.trim();
+            // In team roster payload, unsold/pending doesn't matter; show IN.
+            return 'IN TEAM';
+        }
+
+        function _playerStatusBadgeClass(p) {
+            if (p?.isCaptain) return 'badgeDark';
+            if (p?.isSold) return 'badgeGood';
+            return 'badgeWarn';
+        }
+
+        function hidePlayerPopup() {
+            if (!playerPopup) return;
+            playerPopup.style.display = 'none';
+            playerPopup.setAttribute('aria-hidden', 'true');
+        }
+
+        function _positionPlayerPopup(clientX, clientY) {
+            if (!playerPopup) return;
+            const pad = 14;
+            const rect = playerPopup.getBoundingClientRect();
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+
+            // Prefer right/below cursor.
+            let x = clientX + 16;
+            let y = clientY + 16;
+
+            if (x + rect.width + pad > vw) x = clientX - rect.width - 16;
+            if (y + rect.height + pad > vh) y = clientY - rect.height - 16;
+
+            x = Math.max(pad, Math.min(x, vw - rect.width - pad));
+            y = Math.max(pad, Math.min(y, vh - rect.height - pad));
+
+            playerPopup.style.left = `${x}px`;
+            playerPopup.style.top = `${y}px`;
+        }
+
+        function showPlayerPopup(p, clientX, clientY) {
+            if (!playerPopup || !p) return;
+
+            const photoHtml = p.photoUrl
+                ? `<img class="playerPopupImg" alt="${_escapeHtml(p.name)} photo" src="${_escapeHtml(p.photoUrl)}" />`
+                : `<div class="playerPopupImg" aria-hidden="true"></div>`;
+
+            const bowl = (p.bowlingHand || '') + (p.bowlingStyle ? ` (${p.bowlingStyle})` : '');
+            const bowlText = bowl.trim() ? bowl.trim() : '—';
+            const batText = (p.battingHand || '').trim() || '—';
+
+            const statusLabel = _playerStatusLabel(p);
+            const statusCls = _playerStatusBadgeClass(p);
+
+            playerPopup.innerHTML = `
+                <div class="playerPopupRow">
+                    <div>${photoHtml}</div>
+                    <div>
+                        <div class="playerPopupTitle">${_escapeHtml(p.name)} <span class="muted" style="font-weight:800; font-size:14px;">(${_escapeHtml(p.rollNo)})</span></div>
+                        <div class="playerPopupMeta">
+                            <div><span class="muted">Category:</span> ${_escapeHtml(p.category || '—')}</div>
+                            <div><span class="muted">Bat:</span> ${_escapeHtml(batText)}</div>
+                            <div><span class="muted">Bowl:</span> ${_escapeHtml(bowlText)}</div>
+                        </div>
+                        <div class="playerPopupBadges">
+                            <span class="badgePill ${statusCls}">${_escapeHtml(statusLabel)}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            playerPopup.style.display = 'block';
+            playerPopup.setAttribute('aria-hidden', 'false');
+            _positionPlayerPopup(clientX, clientY);
+        }
+
+        function isTypingTarget(el) {
+            if (!el) return false;
+            const tag = (el.tagName || '').toLowerCase();
+            return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+        }
+
+        function setPhotoCollapsed(collapsed) {
+            document.body.classList.toggle('photoCollapsed', !!collapsed);
+            const btn = document.getElementById('photoToggle');
+            if (btn) {
+                btn.setAttribute('aria-expanded', (!collapsed).toString());
+                btn.textContent = collapsed ? '⟨' : '⟩';
+            }
+        }
+
+        function togglePhotoCollapsed() {
+            setPhotoCollapsed(!document.body.classList.contains('photoCollapsed'));
+        }
+
+        (function initPhotoToggle() {
+            const btn = document.getElementById('photoToggle');
+            if (btn) {
+                btn.addEventListener('click', togglePhotoCollapsed);
+            }
+            document.addEventListener('keydown', (e) => {
+                if (e.defaultPrevented) return;
+                if (isTypingTarget(document.activeElement)) return;
+                if ((e.key || '').toLowerCase() === 'p') {
+                    e.preventDefault();
+                    togglePhotoCollapsed();
+                }
+            });
+        })();
 
         function showToast(html) {
             const t = document.getElementById('toast');
@@ -178,7 +359,7 @@
             const teamsGrid = document.getElementById('teamsGrid');
             teamsGrid.innerHTML = '';
             (payload?.teams || []).forEach((t) => {
-                const sold = (t.players || []).filter(p => p.isSold || p.isCaptain);
+                const roster = (t.players || []);
                 const card = document.createElement('div');
                 card.className = 'teamCard';
 
@@ -186,27 +367,41 @@
                 card.innerHTML = `
                     <div class="teamTitle">
                         <div class="teamLeft">${logoHtml}<div>${t.acronym}</div></div>
-                        <div class="pill">${t.remaining}</div>
+                        <div class="pill remainingPill">${t.remaining}</div>
                     </div>
                     <div class="teamSub">${t.name}</div>
                     <div class="teamList"></div>
                 `;
                 const list = card.querySelector('.teamList');
 
-                if (!sold.length) {
+                if (!roster.length) {
                     list.innerHTML = `<div class="muted">No players yet</div>`;
                 } else {
-                    sold.forEach((p) => {
+                    roster.forEach((p) => {
                         const row = document.createElement('div');
                         row.className = 'teamRow';
-                        const tag = p.isCaptain ? 'C' : (p.isSold ? p.soldPrice : '');
+                        const tag = p.isCaptain ? 'C' : (p.isSold ? p.soldPrice : 'IN');
                         row.innerHTML = `<div><strong>${p.name}</strong><div class="muted" style="font-size:14px;">${p.rollNo}</div></div><div class="pill">${tag}</div>`;
+
+                        row.addEventListener('mouseenter', (e) => {
+                            showPlayerPopup(p, e.clientX, e.clientY);
+                        });
+                        row.addEventListener('mousemove', (e) => {
+                            _positionPlayerPopup(e.clientX, e.clientY);
+                        });
+                        row.addEventListener('mouseleave', () => {
+                            hidePlayerPopup();
+                        });
+
                         list.appendChild(row);
                     });
                 }
 
                 teamsGrid.appendChild(card);
             });
+
+            // If the roster is re-rendered while popup is open, close it.
+            hidePlayerPopup();
         }
 
         socket.on('connect', () => { statusEl.textContent = 'LIVE'; });

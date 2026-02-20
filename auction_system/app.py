@@ -6,6 +6,7 @@ import urllib.parse
 import urllib.request
 import ipaddress
 import socket
+import sys
 from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.utils import secure_filename
@@ -1783,4 +1784,13 @@ def mark_unsold():
 if __name__ == '__main__':
     with app.app_context():
         ensure_schema()
-    socketio.run(app, debug=True, allow_unsafe_werkzeug=True)
+    host = os.environ.get('AUCTION_HOST', '127.0.0.1')
+
+    # Default Flask port is 5000, but on Windows this is sometimes already occupied.
+    # Supports either env var (AUCTION_PORT) or a positional CLI arg: `python app.py 7000`.
+    port_raw = os.environ.get('AUCTION_PORT', '').strip()
+    if len(sys.argv) > 1 and str(sys.argv[1]).strip().isdigit():
+        port_raw = str(sys.argv[1]).strip()
+    port = int(port_raw) if port_raw else 5000
+
+    socketio.run(app, debug=True, allow_unsafe_werkzeug=True, host=host, port=port)

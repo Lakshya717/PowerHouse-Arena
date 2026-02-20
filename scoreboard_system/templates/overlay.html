@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Overlay · Match {{ match.id }}</title>
+  <style>
+    :root {
+      --bg-main: rgba(20, 20, 20, 0.9);
+      --accent: #f0c419;
+      --text: #ffffff;
+      --font-main: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: var(--font-main);
+      color: var(--text);
+      overflow: hidden;
+    }
+
+    .overlay {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: fit-content;
+      animation: fadeIn 0.5s ease-out;
+    }
+
+    .main-bar {
+      display: flex;
+      align-items: stretch;
+      background: var(--bg-main);
+      border-left: 4px solid var(--accent);
+      height: 40px;
+      line-height: 40px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .team-box {
+      padding: 0 15px;
+      background: rgba(255, 255, 255, 0.1);
+      font-size: 0.9rem;
+    }
+
+    .score-box {
+      padding: 0 15px;
+      font-size: 1.4rem;
+      color: var(--accent);
+      min-width: 80px;
+      text-align: center;
+    }
+
+    .overs-box {
+      padding: 0 15px;
+      font-size: 0.9rem;
+      opacity: 0.8;
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .sub-bar {
+      display: flex;
+      gap: 4px;
+    }
+
+    .pill {
+      background: rgba(0, 0, 0, 0.7);
+      padding: 4px 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+    }
+
+    .target-pill {
+      background: var(--accent);
+      color: #000;
+    }
+
+    [hidden] { display: none !important; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="overlay" id="overlay">
+    <div class="main-bar">
+      <div class="team-box" id="team">LOADING</div>
+      <div class="score-box" id="score">0/0</div>
+      <div class="overs-box" id="overs">0.0</div>
+    </div>
+    
+    <div class="sub-bar">
+      <div class="pill target-pill" id="target" hidden></div>
+      <div class="pill" id="batters">—</div>
+      <div class="pill" id="bowler">—</div>
+    </div>
+  </div>
+
+  <script>
+    const matchId = {{ match.id }};
+    const elements = {
+      team: document.getElementById('team'),
+      score: document.getElementById('score'),
+      overs: document.getElementById('overs'),
+      batters: document.getElementById('batters'),
+      bowler: document.getElementById('bowler'),
+      target: document.getElementById('target')
+    };
+
+    function formatPlayer(player, isStriker = false) {
+      if (!player || !player.name) return '-';
+      const name = isStriker ? `${player.name}*` : player.name;
+      const runs = player.runs !== undefined ? ` ${player.runs}(${player.balls})` : '';
+      return name + runs;
+    }
+
+    function render(state) {
+      const inn = state?.innings;
+      
+      if (!inn) {
+        elements.team.textContent = 'WAITING';
+        return;
+      }
+
+      elements.team.textContent = `${inn.battingTeamAcronym}`;
+      elements.score.textContent = `${inn.runs}/${inn.wickets}`;
+      elements.overs.textContent = `OV ${inn.overs}`;
+
+      const sText = formatPlayer(inn.striker, true);
+      const nsText = formatPlayer(inn.nonStriker);
+      elements.batters.textContent = `${sText} | ${nsText}`;
+
+      const bName = inn.bowler?.name || '-';
+      const bFigs = inn.bowler?.wickets !== undefined ? ` ${inn.bowler.wickets}-${inn.bowler.conceded}` : '';
+      elements.bowler.textContent = `BWL: ${bName}${bFigs}`;
+
+      if (inn.target) {
+        elements.target.hidden = false;
+        elements.target.textContent = `TARGET: ${inn.target}`;
+      } else {
+        elements.target.hidden = true;
+      }
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch(`/api/match/${matchId}/state`, { cache: 'no-store' });
+        if (res.ok) {
+          const state = await res.json();
+          render(state);
+        }
+      } catch (e) {
+      } finally {
+        setTimeout(refresh, 1000);
+      }
+    }
+
+    refresh();
+  </script>
+</body>
+</html>
