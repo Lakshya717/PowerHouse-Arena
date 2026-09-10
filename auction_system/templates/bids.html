@@ -16,6 +16,7 @@
         <div class="d-flex gap-2">
             <a class="btn btn-outline-light" href="/?tab=auction">Back to Auction</a>
             <a class="btn btn-outline-light" href="/display" target="_blank" rel="noopener">Big Screen</a>
+            <a class="btn btn-outline-light" href="/admin">Admin</a>
         </div>
     </div>
 </nav>
@@ -32,19 +33,37 @@
         {% endif %}
     {% endwith %}
 
-    <div class="d-flex justify-content-between align-items-center">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
             <h3 class="mb-0">Bidding Logs</h3>
-            <div class="text-muted">All bids across all auctions</div>
+            <div class="text-muted">
+                {% if active_season and selected_season_id == active_season.id %}
+                    Active season bids ({{ active_season.name }})
+                {% else %}
+                    Season-filtered bid history
+                {% endif %}
+            </div>
         </div>
 
-        <div class="d-flex align-items-center gap-3">
+        <div class="d-flex align-items-center gap-3 flex-wrap">
+            <form method="get" action="/bids" class="d-flex align-items-center gap-2 m-0">
+                <label class="form-label mb-0 small text-muted">Season</label>
+                <select name="season_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    {% for s in seasons %}
+                        <option value="{{ s.id }}" {% if selected_season_id == s.id %}selected{% endif %}>
+                            {{ s.name }} ({{ s.status }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </form>
             <div class="text-muted small">Total: {{ bids|length }}</div>
+            {% if active_season and selected_season_id == active_season.id %}
             <form action="/bids/clear" method="post" class="m-0">
-                <button type="submit" class="btn btn-link text-secondary p-0" title="Delete all bid logs" onclick="return confirm('Delete ALL bid logs? This cannot be undone.')">
+                <button type="submit" class="btn btn-link text-secondary p-0" title="Delete active-season bid logs only" onclick="return confirm('Delete ALL bid logs for {{ active_season.name }}?\n\nClosed-season history will NOT be deleted.')">
                     <i class="bi bi-trash3" style="font-size: 1.25rem;"></i>
                 </button>
             </form>
+            {% endif %}
         </div>
     </div>
 
@@ -82,18 +101,22 @@
                             </td>
                             <td class="text-end fw-bold">{{ b.amount }}</td>
                             <td class="text-end">
+                                {% if active_season and b.season_id == active_season.id %}
                                 <form action="/bids/{{ b.id }}/delete" method="post" class="m-0">
                                     <button type="submit" class="btn btn-link text-secondary p-0" title="Delete this bid log" onclick="return confirm('Delete this bid log entry?')">
                                         <i class="bi bi-trash3"></i>
                                     </button>
                                 </form>
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
 
                         {% if bids|length == 0 %}
                         <tr>
-                            <td colspan="6" class="text-center text-muted py-4">No bid logs yet.</td>
+                            <td colspan="6" class="text-center text-muted py-4">No bid logs for this season.</td>
                         </tr>
                         {% endif %}
                     </tbody>

@@ -6,6 +6,32 @@
     <title>Powerhouse Arena — Auction Dashboard</title>
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .eligible-list { max-height: 280px; overflow: auto; }
+        .eligible-row { cursor: pointer; user-select: none; }
+        .eligible-row.selected {
+            background: #ffe8a3;
+            border-color: #e0a800;
+            box-shadow: inset 3px 0 0 #c79100;
+        }
+        .eligible-row.spin-flash {
+            background: #fff3cd;
+            outline: 2px solid #ffc107;
+        }
+        .eligible-section-label {
+            font-size: 0.75rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #6c757d;
+            padding: 0.35rem 0.75rem;
+            background: #f8f9fa;
+            border-bottom: 1px solid #dee2e6;
+            position: sticky;
+            top: 0;
+            z-index: 1;
+        }
+        .bid-btn .bid-action-label { font-size: 0.85rem; opacity: 0.85; }
+    </style>
 </head>
 <body class="bg-light">
 
@@ -22,6 +48,7 @@
             <a class="btn btn-outline-light" href="/teams?tab=teams">Teams</a>
             <a class="btn btn-outline-light" href="/bids">Bidding Logs</a>
             <a class="btn btn-outline-light" href="/categories">Categories</a>
+            <a class="btn btn-outline-light" href="/admin">Admin</a>
             <button class="btn btn-outline-light" type="button" data-bs-toggle="modal" data-bs-target="#orgLogoModal">Logo</button>
         </div>
     </div>
@@ -376,7 +403,15 @@
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-center">
                                 <h5 class="card-title mb-0">Teams</h5>
-                                <div class="d-flex gap-2 align-items-center">
+                                <div class="d-flex gap-2 align-items-center flex-wrap justify-content-end">
+                                    {% if active_season %}
+                                        <span class="badge text-bg-primary">{{ active_season.name }}</span>
+                                    {% endif %}
+                                    <form action="/seasons/close" method="post" class="d-inline"
+                                          onsubmit="return confirm('Close the current season?\n\nThis will:\n• Snapshot all team rosters\n• Archive all current teams\n• Reset players to PENDING for a new draft\n• Open a new active season\n\nThere must be no active auction. Continue?');">
+                                        <input type="hidden" name="new_season_name" value="">
+                                        <button class="btn btn-sm btn-outline-danger" type="submit">Close Season</button>
+                                    </form>
                                     <a class="btn btn-sm btn-outline-secondary" href="/teams/archived">Archived Teams</a>
                                     <div class="text-muted small">Total: {{ teams|length }}</div>
                                 </div>
@@ -426,8 +461,11 @@
                                             </td>
                                             <td class="text-nowrap">
                                                 <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editTeam{{ t.id }}">Edit</button>
+                                                <form action="/teams/{{ t.id }}/archive" method="post" class="d-inline">
+                                                    <button class="btn btn-sm btn-outline-warning" type="submit" onclick="return confirm('Archive {{ t.acronym }}? It will leave bidding but keep its roster until you Close Season.')">Archive</button>
+                                                </form>
                                                 <form action="/teams/{{ t.id }}/delete" method="post" class="d-inline">
-                                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete team? This will permanently delete the team and remove its bids/history, and unassign/reset its players.')">Delete</button>
+                                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete team? This will permanently delete the team and remove its bids/history, and unassign/reset its players. Teams with season history cannot be deleted.')">Delete</button>
                                                 </form>
                                             </td>
                                         </tr>
@@ -531,7 +569,7 @@
                             <h5 class="card-title">Start Auction</h5>
                             <div class="row g-2">
                                 <div class="col-12">
-                                    <label class="form-label">Category (system will pick player)</label>
+                                    <label class="form-label">Category filter</label>
                                     <div class="row g-2">
                                         <div class="col-md-6">
                                             <select id="auctionCategory" class="form-select">
@@ -542,8 +580,15 @@
                                             <button class="btn btn-outline-secondary w-100" type="button" onclick="clearAuctionFilter()">Clear</button>
                                         </div>
                                     </div>
-                                    <div class="text-muted small mt-1">Captains, sold, and assigned players are excluded.</div>
+                                    <div class="text-muted small mt-1">Captains, sold, and assigned players are excluded. You choose who comes next; Spin only suggests.</div>
                                     <div class="text-muted small" id="poolInfo">Pending: — • Unsold queued: —</div>
+                                </div>
+                                <div class="col-12">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="form-label mb-0">Eligible players</label>
+                                        <div class="text-muted small" id="selectedPlayerLabel">None selected</div>
+                                    </div>
+                                    <div class="list-group eligible-list border rounded" id="eligibleList"></div>
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">Base price</label>
@@ -553,8 +598,9 @@
                                     <label class="form-label">Min increment</label>
                                     <input id="minIncrement" type="number" class="form-control" value="50" min="1">
                                 </div>
-                                <div class="col-12 d-flex justify-content-end">
-                                    <button class="btn btn-primary" onclick="startRandomAuction()">Start Next Player</button>
+                                <div class="col-12 d-flex justify-content-end gap-2 flex-wrap">
+                                    <button class="btn btn-outline-warning" type="button" id="spinBtn" onclick="spinSuggestPlayer()">Spin</button>
+                                    <button class="btn btn-primary" type="button" id="startSelectedBtn" onclick="startSelectedAuction()">Bring to Auction</button>
                                 </div>
                             </div>
 
@@ -614,7 +660,7 @@
                                     <div class="col-md-6">
                                         <button type="button" class="btn btn-outline-primary w-100 d-flex justify-content-between bid-btn" data-teamid="{{ t.id }}">
                                             <span class="fw-bold">{{ t.acronym }}</span>
-                                            <span>+bid</span>
+                                            <span class="bid-action-label">+bid</span>
                                         </button>
                                     </div>
                                     {% endif %}
@@ -652,6 +698,11 @@
     let lastTeams = [];
     let lastAuction = null;
     let lastCategories = [];
+    let lastEligible = { pending: [], unsold: [] };
+    let selectedPlayerId = null;
+    let bidInFlight = false;
+    let spinTimer = null;
+    let spinning = false;
 
     function showError(message) {
         const el = document.getElementById('err');
@@ -733,6 +784,11 @@
     function clearAuctionFilter() {
         const cat = document.getElementById('auctionCategory');
         if (cat) cat.value = '';
+        applyAuctionFilter();
+    }
+
+    function applyAuctionFilter() {
+        renderEligibleList();
     }
 
     function applyPlayerTableFilter() {
@@ -743,26 +799,125 @@
         });
     }
 
+    function filteredEligible() {
+        const cat = document.getElementById('auctionCategory')?.value || '';
+        const match = (p) => !cat || (p.category || '') === cat;
+        return {
+            pending: (lastEligible.pending || []).filter(match),
+            unsold: (lastEligible.unsold || []).filter(match),
+        };
+    }
+
+    function visibleEligibleFlat() {
+        const f = filteredEligible();
+        return [...f.pending, ...f.unsold];
+    }
+
+    function setSelectedPlayer(playerId, { scrollIntoView = true } = {}) {
+        selectedPlayerId = playerId ? Number(playerId) : null;
+        const label = document.getElementById('selectedPlayerLabel');
+        const flat = visibleEligibleFlat();
+        const p = flat.find((x) => x.id === selectedPlayerId);
+        if (label) {
+            label.textContent = p
+                ? `Selected: ${p.name} (${p.rollNo})`
+                : (selectedPlayerId ? `Selected id ${selectedPlayerId}` : 'None selected');
+        }
+        document.querySelectorAll('.eligible-row').forEach((row) => {
+            const id = Number(row.dataset.playerid || '0');
+            row.classList.toggle('selected', !!selectedPlayerId && id === selectedPlayerId);
+        });
+        if (scrollIntoView && selectedPlayerId) {
+            const el = document.querySelector(`.eligible-row[data-playerid="${selectedPlayerId}"]`);
+            if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+    }
+
+    function renderEligibleList() {
+        const box = document.getElementById('eligibleList');
+        if (!box) return;
+
+        const f = filteredEligible();
+        const flatIds = new Set([...f.pending, ...f.unsold].map((p) => p.id));
+        if (selectedPlayerId && !flatIds.has(selectedPlayerId)) {
+            selectedPlayerId = null;
+        }
+
+        box.innerHTML = '';
+
+        const appendSection = (title, items, pool) => {
+            if (!items.length) return;
+            const hdr = document.createElement('div');
+            hdr.className = 'eligible-section-label';
+            hdr.textContent = `${title} (${items.length})`;
+            box.appendChild(hdr);
+            items.forEach((p) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'list-group-item list-group-item-action eligible-row d-flex justify-content-between align-items-center gap-2';
+                btn.dataset.playerid = String(p.id);
+                btn.dataset.pool = pool;
+                if (selectedPlayerId && p.id === selectedPlayerId) btn.classList.add('selected');
+                btn.innerHTML = `<div class="fw-semibold text-start">${p.name} <span class="text-muted">(${p.rollNo})</span></div><span class="badge text-bg-light">${p.category || '—'}</span>`;
+                btn.addEventListener('click', () => {
+                    if (spinning) return;
+                    setSelectedPlayer(p.id, { scrollIntoView: false });
+                });
+                box.appendChild(btn);
+            });
+        };
+
+        appendSection('Pending', f.pending, 'PENDING');
+        appendSection('Unsold', f.unsold, 'UNSOLD');
+
+        if (!f.pending.length && !f.unsold.length) {
+            const empty = document.createElement('div');
+            empty.className = 'list-group-item text-muted';
+            empty.textContent = 'No eligible players in this filter.';
+            box.appendChild(empty);
+        }
+
+        setSelectedPlayer(selectedPlayerId, { scrollIntoView: false });
+    }
+
+    function isOpeningBid() {
+        return !!(lastAuction && lastAuction.id && !lastAuction.leadingTeam);
+    }
+
+    function nextBidAmount() {
+        if (!lastAuction || !lastAuction.id) return null;
+        if (isOpeningBid()) {
+            return parseInt(lastAuction.basePrice || lastAuction.currentBid || '0', 10);
+        }
+        const inc = parseInt(document.getElementById('quickInc')?.value || '0', 10);
+        if (!inc || inc <= 0) return null;
+        const current = parseInt(lastAuction.currentBid || '0', 10);
+        return current + inc;
+    }
+
     function updateBidButtonStates() {
         const buttons = Array.from(document.querySelectorAll('.bid-btn'));
-        const inc = parseInt(document.getElementById('quickInc')?.value || '0', 10);
         const hasAuction = !!(lastAuction && lastAuction.id);
-        const current = hasAuction ? parseInt(lastAuction.currentBid || '0', 10) : 0;
+        const opening = isOpeningBid();
+        const next = nextBidAmount();
         buttons.forEach((b) => {
             const id = parseInt(b.dataset.teamid || '0', 10);
             const team = (lastTeams || []).find(t => t.id === id);
             const remaining = team ? parseInt(team.remaining || '0', 10) : 0;
-            const next = current + (inc > 0 ? inc : 0);
-            const disable = !hasAuction || inc <= 0 || next > remaining;
+            const label = b.querySelector('.bid-action-label');
+            if (label) label.textContent = opening ? 'Claim @ base' : '+bid';
+            const disable = bidInFlight || !hasAuction || next === null || next > remaining;
             b.disabled = disable;
         });
     }
 
     function applyState(payload) {
         showError('');
+        bidInFlight = false;
         lastTeams = payload?.teams || [];
         lastCategories = payload?.categories || [];
         lastAuction = payload?.auction || null;
+        lastEligible = payload?.eligiblePlayers || { pending: [], unsold: [] };
 
         const pools = payload?.pools || {};
         const poolInfo = document.getElementById('poolInfo');
@@ -776,7 +931,7 @@
         const uc = document.getElementById('unsoldCount');
         if (uq) {
             uq.innerHTML = '';
-            const items = payload?.unsoldQueue || [];
+            const items = payload?.unsoldQueue || lastEligible.unsold || [];
             if (uc) uc.textContent = `${items.length}`;
             if (!items.length) {
                 const li = document.createElement('li');
@@ -795,6 +950,7 @@
 
         syncCategoryFilters();
         applyPlayerTableFilter();
+        if (!spinning) renderEligibleList();
         updateBidButtonStates();
 
         if (!payload || !payload.hasActiveAuction) {
@@ -829,6 +985,7 @@
 
     socket.on('auction_state', (payload) => applyState(payload));
     socket.on('error_message', (payload) => {
+        bidInFlight = false;
         showError(payload?.message || 'Error');
         // Re-sync in case we did an optimistic update.
         refreshState();
@@ -862,34 +1019,105 @@
         refreshState();
     }
 
-    function startAuction() {
-        // kept for possible future admin override
-        showError('Direct player selection is disabled. Use Start Random Player.');
+    function spinSuggestPlayer() {
+        const list = visibleEligibleFlat();
+        if (!list.length) {
+            showError('No eligible players to spin');
+            return;
+        }
+        if (spinning) return;
+
+        spinning = true;
+        const spinBtn = document.getElementById('spinBtn');
+        const startBtn = document.getElementById('startSelectedBtn');
+        if (spinBtn) spinBtn.disabled = true;
+        if (startBtn) startBtn.disabled = true;
+
+        const rows = Array.from(document.querySelectorAll('.eligible-row'));
+        const final = list[Math.floor(Math.random() * list.length)];
+        let ticks = 0;
+        const totalTicks = 18 + Math.floor(Math.random() * 10);
+        let delay = 40;
+
+        const clearFlash = () => {
+            rows.forEach((r) => r.classList.remove('spin-flash'));
+        };
+
+        const tick = () => {
+            clearFlash();
+            const pick = list[ticks % list.length];
+            const row = document.querySelector(`.eligible-row[data-playerid="${pick.id}"]`);
+            if (row) {
+                row.classList.add('spin-flash');
+                row.scrollIntoView({ block: 'nearest' });
+            }
+            ticks += 1;
+            if (ticks >= totalTicks) {
+                clearFlash();
+                setSelectedPlayer(final.id, { scrollIntoView: true });
+                spinning = false;
+                if (spinBtn) spinBtn.disabled = false;
+                if (startBtn) startBtn.disabled = false;
+                spinTimer = null;
+                return;
+            }
+            delay = Math.min(180, delay + 8);
+            spinTimer = setTimeout(tick, delay);
+        };
+
+        tick();
     }
 
-    function startRandomAuction() {
-        const category = document.getElementById('auctionCategory')?.value || '';
+    function startSelectedAuction() {
+        if (spinning) return;
+        if (!selectedPlayerId) {
+            showError('Select a player from the list (or Spin to suggest one)');
+            return;
+        }
         const basePrice = document.getElementById('basePrice')?.value;
         const minIncrement = document.getElementById('minIncrement')?.value;
-        socket.emit('start_random_auction', { category, basePrice, minIncrement });
+        const minInc = parseInt(minIncrement || '0', 10);
+        if (!minInc || minInc <= 0) {
+            showError('Minimum increment must be > 0');
+            return;
+        }
+
+        if (lastAuction && lastAuction.id) {
+            const name = lastAuction.player?.name || 'current player';
+            const ok = confirm(
+                `There is an active auction for ${name}.\n\nStarting another player will mark the current one UNSOLD.\n\nContinue?`
+            );
+            if (!ok) return;
+        }
+
+        socket.emit('start_auction', {
+            playerId: selectedPlayerId,
+            basePrice,
+            minIncrement,
+        });
     }
 
     function bid(teamId) {
-        const incRaw = document.getElementById('quickInc')?.value;
-        const inc = parseInt(incRaw || '0', 10);
+        if (bidInFlight) return;
         if (!lastAuction || !lastAuction.id) {
             showError('No active auction');
             return;
         }
-        if (!inc || inc <= 0) {
+
+        const opening = isOpeningBid();
+        const incRaw = document.getElementById('quickInc')?.value;
+        const inc = parseInt(incRaw || '0', 10);
+        if (!opening && (!inc || inc <= 0)) {
             showError('Increment must be > 0');
             return;
         }
 
-        // Instant UI update (optimistic) so it feels snappy.
         const team = (lastTeams || []).find(t => t.id === teamId);
-        const current = parseInt(lastAuction.currentBid || '0', 10);
-        const next = current + inc;
+        const next = nextBidAmount();
+        if (next === null) {
+            showError('Cannot determine bid amount');
+            return;
+        }
 
         // If we already know it's unaffordable, block locally too.
         if (team && next > parseInt(team.remaining || '0', 10)) {
@@ -897,6 +1125,10 @@
             return;
         }
 
+        bidInFlight = true;
+        updateBidButtonStates();
+
+        // Instant UI update (optimistic) so it feels snappy.
         lastAuction.currentBid = next;
         lastAuction.leadingTeam = team ? { id: team.id, name: team.name, acronym: team.acronym } : lastAuction.leadingTeam;
         document.getElementById('curBid').textContent = String(next);
@@ -904,7 +1136,7 @@
         updateBidButtonStates();
 
         // Send to server (source of truth + broadcasts to big screen).
-        socket.emit('bid_increment', { teamId, increment: inc });
+        socket.emit('bid_increment', { teamId, increment: opening ? 0 : inc });
     }
 
     // Bind bid buttons (keeps templates free of Jinja-in-onclick)

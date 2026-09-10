@@ -7,18 +7,22 @@ import urllib.request
 import ipaddress
 import socket
 import sys
-from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory
+from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory, session, jsonify
 from flask_sqlalchemy import SQLAlchemy
+from flask_admin import Admin, AdminIndexView, expose
+from flask_admin.contrib.sqla import ModelView
 from werkzeug.utils import secure_filename
 from flask_socketio import SocketIO, emit
 from datetime import datetime
 import random
+from sqlalchemy import UniqueConstraint
 from sqlalchemy.orm import joinedload
 
 app = Flask(__name__)
-app.secret_key = 'supersecretkey'
+app.secret_key = os.environ.get('AUCTION_SECRET_KEY', 'supersecretkey')
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///auction.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+AUCTION_ADMIN_PASSWORD = os.environ.get('AUCTION_ADMIN_PASSWORD', '').strip()
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 UPLOAD_ROOT = os.path.join(BASE_DIR, 'uploads')
@@ -71,6 +75,18 @@ def _resolve_category(value: str, *, create_if_missing: bool = False) -> str:
 
 # --- MODELS ---
 
+class Season(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default='ACTIVE')  # ACTIVE | CLOSED
+    started_at = db.Column(db.DateTime, default=datetime.utcnow)
+    ended_at = db.Column(db.DateTime, nullable=True)
+    notes = db.Column(db.String(255), nullable=True)
+
+    def __repr__(self):
+        return f'<Season {self.name} ({self.status})>'
+
+
 class Team(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
@@ -81,12 +97,19 @@ class Team(db.Model):
     # Archived teams keep history but do not participate in bidding.
     is_archived = db.Column(db.Boolean, default=False)
 
+    season_id = db.Column(db.Integer, db.ForeignKey('season.id'), nullable=True)
+    season = db.relationship('Season', backref=db.backref('teams', lazy=True))
+
     captain_player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=True)
     captain_player = db.relationship('Player', foreign_keys=[captain_player_id], post_update=True)
     photo_path = db.Column(db.String(255), nullable=True)  # e.g. photos/team.png
     
     # Relationship to access players easily (team.players)
     players = db.relationship('Player', backref='team', lazy=True, foreign_keys='Player.team_id')
+
+    def __repr__(self):
+        return f'<Team {self.acronym}>'
+
 
 class Player(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -117,12 +140,18 @@ class Player(db.Model):
     # Foreign Key to link to Team
     team_id = db.Column(db.Integer, db.ForeignKey('team.id'), nullable=True)
 
+    def __repr__(self):
+        return f'<Player {self.name}>'
+
 
 class Auction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
 
     player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
     player = db.relationship('Player', backref=db.backref('auctions', lazy=True))
+
+    season_id = db.Column(db.Integer, db.ForeignKey('season.id'), nullable=True)
+    season = db.relationship('Season', backref=db.backref('auctions', lazy=True))
 
     status = db.Column(db.String(20), default='ACTIVE')  # ACTIVE | SOLD | UNSOLD
     base_price = db.Column(db.Integer, default=0)
@@ -135,6 +164,9 @@ class Auction(db.Model):
     started_at = db.Column(db.DateTime, default=datetime.utcnow)
     ended_at = db.Column(db.DateTime, nullable=True)
 
+    def __repr__(self):
+        return f'<Auction {self.id} {self.status}>'
+
 
 class Bid(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -144,8 +176,40 @@ class Bid(db.Model):
     team_id = db.Column(db.Integer, db.ForeignKey('team.id'), nullable=False)
     team = db.relationship('Team')
 
+    season_id = db.Column(db.Integer, db.ForeignKey('season.id'), nullable=True)
+    season = db.relationship('Season', backref=db.backref('bids', lazy=True))
+
     amount = db.Column(db.Integer, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<Bid {self.id} {self.amount}>'
+
+
+class SeasonAssignment(db.Model):
+    __tablename__ = 'season_assignment'
+    __table_args__ = (
+        UniqueConstraint('season_id', 'player_id', name='uq_season_player_assignment'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    season_id = db.Column(db.Integer, db.ForeignKey('season.id'), nullable=False)
+    season = db.relationship('Season', backref=db.backref('assignments', lazy=True))
+
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player = db.relationship('Player', backref=db.backref('season_assignments', lazy=True))
+
+    team_id = db.Column(db.Integer, db.ForeignKey('team.id'), nullable=False)
+    team = db.relationship('Team', backref=db.backref('season_assignments', lazy=True))
+
+    sold_price = db.Column(db.Integer, default=0)
+    is_captain = db.Column(db.Boolean, default=False)
+    auction_id = db.Column(db.Integer, db.ForeignKey('auction.id'), nullable=True)
+    auction = db.relationship('Auction')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<SeasonAssignment s={self.season_id} p={self.player_id}>'
 
 
 class SiteSettings(db.Model):
@@ -158,6 +222,9 @@ class Category(db.Model):
     name = db.Column(db.String(80), unique=True, nullable=False)
     name_key = db.Column(db.String(80), unique=True, nullable=False)
 
+    def __repr__(self):
+        return f'<Category {self.name}>'
+
 
 class CategoryAlias(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -168,6 +235,9 @@ class CategoryAlias(db.Model):
     )
     alias = db.Column(db.String(80), unique=True, nullable=False)
     alias_key = db.Column(db.String(80), unique=True, nullable=False)
+
+    def __repr__(self):
+        return f'<CategoryAlias {self.alias}>'
 
 
 def _get_or_create_category(name: str) -> 'Category':
@@ -231,6 +301,8 @@ def ensure_schema():
             conn.exec_driver_sql("ALTER TABLE team ADD COLUMN photo_path VARCHAR(255)")
         if 'is_archived' not in team_cols:
             conn.exec_driver_sql("ALTER TABLE team ADD COLUMN is_archived BOOLEAN DEFAULT 0")
+        if 'season_id' not in team_cols:
+            conn.exec_driver_sql("ALTER TABLE team ADD COLUMN season_id INTEGER")
 
         player_cols = _cols('player')
         if 'photo_path' not in player_cols:
@@ -240,6 +312,14 @@ def ensure_schema():
         if 'auction_tag' not in player_cols:
             conn.exec_driver_sql("ALTER TABLE player ADD COLUMN auction_tag VARCHAR(20) DEFAULT 'PENDING'")
             added_auction_tag = True
+
+        auction_cols = _cols('auction')
+        if 'season_id' not in auction_cols:
+            conn.exec_driver_sql("ALTER TABLE auction ADD COLUMN season_id INTEGER")
+
+        bid_cols = _cols('bid')
+        if 'season_id' not in bid_cols:
+            conn.exec_driver_sql("ALTER TABLE bid ADD COLUMN season_id INTEGER")
 
         # Best-effort backfill (safe to run repeatedly)
         try:
@@ -269,6 +349,182 @@ def ensure_schema():
         except Exception:
             pass
 
+    _bootstrap_seasons()
+
+
+def _bootstrap_seasons():
+    """Create/backfill a legacy season and attach existing rows once."""
+    try:
+        if Season.query.count() == 0:
+            has_active_team = Team.query.filter(
+                (Team.is_archived.is_(False)) | (Team.is_archived.is_(None))
+            ).first() is not None
+            season = Season(
+                name='Season 1',
+                status='ACTIVE' if has_active_team else 'CLOSED',
+                started_at=datetime.utcnow(),
+                ended_at=None if has_active_team else datetime.utcnow(),
+                notes='Bootstrapped from existing auction data',
+            )
+            db.session.add(season)
+            db.session.flush()
+        else:
+            season = (
+                Season.query.filter_by(status='ACTIVE').order_by(Season.id.desc()).first()
+                or Season.query.order_by(Season.id.asc()).first()
+            )
+
+        if not season:
+            return
+
+        # Attach unscoped rows to this season.
+        Team.query.filter(Team.season_id.is_(None)).update(
+            {Team.season_id: season.id}, synchronize_session=False
+        )
+        Auction.query.filter(Auction.season_id.is_(None)).update(
+            {Auction.season_id: season.id}, synchronize_session=False
+        )
+        Bid.query.filter(Bid.season_id.is_(None)).update(
+            {Bid.season_id: season.id}, synchronize_session=False
+        )
+
+        # Snapshot current live assignments if missing.
+        assigned = Player.query.filter(Player.team_id.isnot(None)).all()
+        for p in assigned:
+            existing = SeasonAssignment.query.filter_by(
+                season_id=season.id, player_id=p.id
+            ).first()
+            if existing:
+                continue
+            sold_auction = (
+                Auction.query.filter_by(player_id=p.id, status='SOLD', season_id=season.id)
+                .order_by(Auction.id.desc())
+                .first()
+            )
+            db.session.add(SeasonAssignment(
+                season_id=season.id,
+                player_id=p.id,
+                team_id=p.team_id,
+                sold_price=int(p.sold_price or 0),
+                is_captain=bool(getattr(p, 'is_captain', False)),
+                auction_id=sold_auction.id if sold_auction else None,
+            ))
+
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print(f'[auction] season bootstrap warning: {e}')
+
+
+def _get_active_season() -> Season | None:
+    return Season.query.filter_by(status='ACTIVE').order_by(Season.id.desc()).first()
+
+
+def _require_active_season() -> Season:
+    season = _get_active_season()
+    if season:
+        return season
+    # Safety net: create an empty active season if somehow missing.
+    season = Season(name=f'Season {Season.query.count() + 1}', status='ACTIVE')
+    db.session.add(season)
+    db.session.commit()
+    return season
+
+
+def _upsert_season_assignment(
+    *,
+    season_id: int,
+    player: Player,
+    team_id: int,
+    sold_price: int = 0,
+    is_captain: bool = False,
+    auction_id: int | None = None,
+) -> SeasonAssignment:
+    row = SeasonAssignment.query.filter_by(season_id=season_id, player_id=player.id).first()
+    if not row:
+        row = SeasonAssignment(season_id=season_id, player_id=player.id, team_id=team_id)
+        db.session.add(row)
+    row.team_id = team_id
+    row.sold_price = int(sold_price or 0)
+    row.is_captain = bool(is_captain)
+    if auction_id is not None:
+        row.auction_id = auction_id
+    return row
+
+
+def _close_active_season(*, new_season_name: str | None = None) -> tuple[Season, Season]:
+    """Close the active season: snapshot, archive teams, reset players, open next season."""
+    season = _get_active_season()
+    if not season:
+        raise ValueError('No active season to close')
+
+    if _get_active_auction():
+        raise ValueError('Finish or mark unsold the active auction before closing the season')
+
+    season_teams = Team.query.filter_by(season_id=season.id).all()
+    team_ids = [t.id for t in season_teams]
+
+    # Snapshot every player currently on a team of this season.
+    for team in season_teams:
+        for p in Player.query.filter_by(team_id=team.id).all():
+            sold_auction = (
+                Auction.query.filter_by(player_id=p.id, status='SOLD', season_id=season.id)
+                .order_by(Auction.id.desc())
+                .first()
+            )
+            _upsert_season_assignment(
+                season_id=season.id,
+                player=p,
+                team_id=team.id,
+                sold_price=int(p.sold_price or 0),
+                is_captain=bool(getattr(p, 'is_captain', False)),
+                auction_id=sold_auction.id if sold_auction else None,
+            )
+
+    # Tag any remaining unscoped auctions/bids for this season.
+    Auction.query.filter(Auction.season_id.is_(None)).update(
+        {Auction.season_id: season.id}, synchronize_session=False
+    )
+    Bid.query.filter(Bid.season_id.is_(None)).update(
+        {Bid.season_id: season.id}, synchronize_session=False
+    )
+
+    for team in season_teams:
+        team.is_archived = True
+        team.captain_player_id = None
+
+    # Reset live player pool for re-draft (includes captains and sold players from this season).
+    reset_q = Player.query
+    if team_ids:
+        reset_q = reset_q.filter(
+            (Player.team_id.in_(team_ids))
+            | (Player.is_sold.is_(True))
+            | (Player.is_captain.is_(True))
+            | (Player.auction_tag == 'SOLD')
+        )
+    else:
+        reset_q = reset_q.filter(
+            (Player.is_sold.is_(True))
+            | (Player.is_captain.is_(True))
+            | (Player.auction_tag == 'SOLD')
+        )
+
+    for p in reset_q.all():
+        p.team_id = None
+        p.is_sold = False
+        p.sold_price = 0
+        p.auction_tag = 'PENDING'
+        p.is_captain = False
+
+    season.status = 'CLOSED'
+    season.ended_at = datetime.utcnow()
+
+    next_name = (new_season_name or '').strip() or f'Season {Season.query.count() + 1}'
+    new_season = Season(name=next_name, status='ACTIVE', started_at=datetime.utcnow())
+    db.session.add(new_season)
+    db.session.commit()
+    return season, new_season
+
 
 def _get_site_settings() -> SiteSettings:
     s = SiteSettings.query.get(1)
@@ -278,6 +534,96 @@ def _get_site_settings() -> SiteSettings:
         db.session.commit()
     return s
 
+
+# --- Flask-Admin ---
+
+def _admin_password_configured() -> bool:
+    return bool(AUCTION_ADMIN_PASSWORD)
+
+
+def _admin_allowed() -> bool:
+    if session.get('auction_admin_ok'):
+        return True
+    if not _admin_password_configured():
+        # Open only when no password is set (dev). Prefer setting AUCTION_ADMIN_PASSWORD live.
+        return True
+    return False
+
+
+class SecureAdminIndexView(AdminIndexView):
+    def is_accessible(self):
+        return _admin_allowed()
+
+    def inaccessible_callback(self, name, **kwargs):
+        return redirect(url_for('admin_login', next=request.url))
+
+
+class SecureModelView(ModelView):
+    page_size = 50
+    can_view_details = True
+
+    def is_accessible(self):
+        return _admin_allowed()
+
+    def inaccessible_callback(self, name, **kwargs):
+        return redirect(url_for('admin_login', next=request.url))
+
+
+admin = Admin(
+    app,
+    name='Powerhouse Admin',
+    template_mode='bootstrap4',
+    index_view=SecureAdminIndexView(),
+    url='/admin',
+)
+
+
+@app.route('/admin-auth/login', methods=['GET', 'POST'])
+def admin_login():
+    next_url = request.args.get('next') or request.form.get('next') or '/admin/'
+    if session.get('auction_admin_ok'):
+        return redirect(next_url)
+    if not _admin_password_configured():
+        session['auction_admin_ok'] = True
+        return redirect(next_url)
+
+    error = None
+    if request.method == 'POST':
+        password = request.form.get('password', '')
+        if password == AUCTION_ADMIN_PASSWORD:
+            session['auction_admin_ok'] = True
+            return redirect(next_url)
+        error = 'Incorrect password'
+
+    return render_template('admin_login.html', error=error, next_url=next_url)
+
+
+@app.route('/admin-auth/logout')
+def admin_logout():
+    session.pop('auction_admin_ok', None)
+    flash('Admin logged out')
+    return redirect(url_for('index'))
+
+
+def _register_admin_views():
+    admin.add_view(SecureModelView(Season, db.session, category='Seasons'))
+    admin.add_view(SecureModelView(SeasonAssignment, db.session, category='Seasons'))
+    admin.add_view(SecureModelView(Team, db.session, category='Roster'))
+    admin.add_view(SecureModelView(Player, db.session, category='Roster'))
+    admin.add_view(SecureModelView(Auction, db.session, category='Auction'))
+    admin.add_view(SecureModelView(Bid, db.session, category='Auction'))
+    admin.add_view(SecureModelView(Category, db.session, category='Meta'))
+    admin.add_view(SecureModelView(CategoryAlias, db.session, category='Meta'))
+    admin.add_view(SecureModelView(SiteSettings, db.session, category='Meta'))
+
+
+_register_admin_views()
+
+if not AUCTION_ADMIN_PASSWORD:
+    print(
+        '[auction] WARNING: AUCTION_ADMIN_PASSWORD is not set — /admin is open. '
+        'Set AUCTION_ADMIN_PASSWORD for live events.'
+    )
 
 def _save_org_logo(file_storage):
     if not file_storage or not getattr(file_storage, 'filename', ''):
@@ -745,6 +1091,32 @@ def _pick_next_player_for_auction(category: str | None = None) -> tuple[Player |
     return None, None
 
 
+def _player_list_item(p: Player) -> dict:
+    return {
+        'id': p.id,
+        'name': p.name,
+        'rollNo': p.roll_no,
+        'category': p.category,
+    }
+
+
+def _eligible_players_payload(category: str | None = None) -> dict:
+    pending = (
+        _eligible_players_query(category, pool='PENDING')
+        .order_by(Player.name.asc())
+        .all()
+    )
+    unsold = (
+        _eligible_players_query(category, pool='UNSOLD')
+        .order_by(Player.name.asc())
+        .all()
+    )
+    return {
+        'pending': [_player_list_item(p) for p in pending],
+        'unsold': [_player_list_item(p) for p in unsold],
+    }
+
+
 def _finalize_auction_as_unsold(auction: Auction) -> None:
     auction.status = 'UNSOLD'
     auction.ended_at = datetime.utcnow()
@@ -762,13 +1134,12 @@ def _photo_url(rel_path: str | None):
 
 
 def _teams_payload():
-    # Archived teams should not appear in live bidding / big screen team grid.
-    teams = (
-        Team.query
-        .filter((Team.is_archived.is_(False)) | (Team.is_archived.is_(None)))
-        .order_by(Team.name.asc())
-        .all()
-    )
+    # Live bidding / big screen: active-season, non-archived teams only.
+    q = Team.query.filter((Team.is_archived.is_(False)) | (Team.is_archived.is_(None)))
+    active = _get_active_season()
+    if active:
+        q = q.filter(Team.season_id == active.id)
+    teams = q.order_by(Team.name.asc()).all()
     payload = []
     for t in teams:
         roster = (
@@ -785,6 +1156,7 @@ def _teams_payload():
             'budgetUsed': t.budget_used,
             'remaining': t.budget - t.budget_used,
             'isArchived': bool(getattr(t, 'is_archived', False)),
+            'seasonId': t.season_id,
             'photoUrl': _photo_url(t.photo_path),
             'captain': {
                 'id': t.captain_player.id,
@@ -832,31 +1204,31 @@ def _categories_payload():
 def _auction_payload(auction: Auction | None):
     pending_count = _eligible_players_query(pool='PENDING').count()
     unsold_count = _eligible_players_query(pool='UNSOLD').count()
-    unsold_queue = (
-        _eligible_players_query(pool='UNSOLD')
-        .order_by(Player.name.asc())
-        .limit(50)
-        .all()
-    )
+    eligible = _eligible_players_payload()
+    unsold_queue = eligible['unsold'][:50]
+    active_season = _get_active_season()
+
+    base = {
+        'teams': _teams_payload(),
+        'categories': _categories_payload(),
+        'pools': {
+            'pending': pending_count,
+            'unsold': unsold_count,
+        },
+        'eligiblePlayers': eligible,
+        'unsoldQueue': unsold_queue,
+        'season': {
+            'id': active_season.id,
+            'name': active_season.name,
+            'status': active_season.status,
+        } if active_season else None,
+    }
 
     if not auction:
         return {
             'hasActiveAuction': False,
             'auction': None,
-            'teams': _teams_payload(),
-            'categories': _categories_payload(),
-            'pools': {
-                'pending': pending_count,
-                'unsold': unsold_count,
-            },
-            'unsoldQueue': [
-                {
-                    'id': p.id,
-                    'name': p.name,
-                    'rollNo': p.roll_no,
-                    'category': p.category,
-                } for p in unsold_queue
-            ],
+            **base,
         }
 
     player = auction.player
@@ -904,22 +1276,8 @@ def _auction_payload(auction: Auction | None):
                 } for b in bids
             ],
             'bidCount': bid_count,
-        }
-        ,
-        'teams': _teams_payload(),
-        'categories': _categories_payload(),
-        'pools': {
-            'pending': pending_count,
-            'unsold': unsold_count,
         },
-        'unsoldQueue': [
-            {
-                'id': p.id,
-                'name': p.name,
-                'rollNo': p.roll_no,
-                'category': p.category,
-            } for p in unsold_queue
-        ],
+        **base,
     }
 
 
@@ -944,13 +1302,12 @@ def _recompute_active_auction_from_bids(auction: Auction):
 def index():
     tab = request.args.get('tab', 'players')
     settings = _get_site_settings()
-    # Main dashboard shows only active (non-archived) teams.
-    teams = (
-        Team.query
-        .filter((Team.is_archived.is_(False)) | (Team.is_archived.is_(None)))
-        .order_by(Team.name.asc())
-        .all()
-    )
+    active_season = _get_active_season()
+    # Main dashboard shows only active-season, non-archived teams.
+    q = Team.query.filter((Team.is_archived.is_(False)) | (Team.is_archived.is_(None)))
+    if active_season:
+        q = q.filter(Team.season_id == active_season.id)
+    teams = q.order_by(Team.name.asc()).all()
     players = Player.query.order_by(Player.name.asc()).all()
 
     captain_ids = {t.captain_player_id for t in teams if t.captain_player_id}
@@ -970,6 +1327,7 @@ def index():
         active_auction=active_auction,
         category_options=category_options,
         org_logo_url=_photo_url(settings.org_logo_path),
+        active_season=active_season,
     )
 
 
@@ -1122,24 +1480,85 @@ def archived_teams():
         .order_by(Team.name.asc())
         .all()
     )
-    return render_template('archived_teams.html', teams=teams)
+    # Prefer SeasonAssignment roster after close-season (live Player.team_id is cleared).
+    roster_by_team: dict[int, list] = {}
+    for t in teams:
+        assignments = (
+            SeasonAssignment.query
+            .filter_by(team_id=t.id)
+            .options(joinedload(SeasonAssignment.player))
+            .order_by(SeasonAssignment.is_captain.desc(), SeasonAssignment.id.asc())
+            .all()
+        )
+        if assignments:
+            roster_by_team[t.id] = [
+                {
+                    'name': a.player.name if a.player else '—',
+                    'roll_no': a.player.roll_no if a.player else '',
+                    'category': a.player.category if a.player else '',
+                    'is_captain': bool(a.is_captain),
+                    'sold_price': int(a.sold_price or 0),
+                    'from_snapshot': True,
+                }
+                for a in assignments
+            ]
+        else:
+            roster_by_team[t.id] = [
+                {
+                    'name': p.name,
+                    'roll_no': p.roll_no,
+                    'category': p.category,
+                    'is_captain': bool(p.is_captain),
+                    'sold_price': int(p.sold_price or 0),
+                    'from_snapshot': False,
+                }
+                for p in t.players
+            ]
+    return render_template(
+        'archived_teams.html',
+        teams=teams,
+        roster_by_team=roster_by_team,
+    )
 
 
 @app.route('/bids')
 def bids_logs():
-    bids = (
-        Bid.query
-        .options(joinedload(Bid.team), joinedload(Bid.auction).joinedload(Auction.player))
-        .order_by(Bid.created_at.desc(), Bid.id.desc())
-        .all()
+    seasons = Season.query.order_by(Season.id.desc()).all()
+    active = _get_active_season()
+    season_id_raw = request.args.get('season_id', '').strip()
+    if season_id_raw.isdigit():
+        season_id = int(season_id_raw)
+    elif active:
+        season_id = active.id
+    else:
+        season_id = None
+
+    q = Bid.query.options(
+        joinedload(Bid.team),
+        joinedload(Bid.auction).joinedload(Auction.player),
     )
-    return render_template('bids.html', bids=bids)
+    if season_id is not None:
+        q = q.filter(Bid.season_id == season_id)
+    bids = q.order_by(Bid.created_at.desc(), Bid.id.desc()).all()
+    return render_template(
+        'bids.html',
+        bids=bids,
+        seasons=seasons,
+        selected_season_id=season_id,
+        active_season=active,
+    )
 
 
 @app.route('/bids/<int:bid_id>/delete', methods=['POST'])
 def delete_bid_log(bid_id: int):
     bid = Bid.query.get_or_404(bid_id)
+    active = _get_active_season()
+    if active and bid.season_id and bid.season_id != active.id:
+        flash('Cannot delete bids from a closed season')
+        return redirect(url_for('bids_logs', season_id=bid.season_id))
+
     auction_id = bid.auction_id
+    season_id = bid.season_id
     db.session.delete(bid)
 
     auction = Auction.query.get(auction_id)
@@ -1149,19 +1568,78 @@ def delete_bid_log(bid_id: int):
     db.session.commit()
     socketio.emit('auction_state', _auction_payload(_get_active_auction()))
     flash('Bid log deleted')
-    return redirect(url_for('bids_logs'))
+    return redirect(url_for('bids_logs', season_id=season_id or (active.id if active else None)))
 
 
 @app.route('/bids/clear', methods=['POST'])
 def clear_bid_logs():
-    Bid.query.delete(synchronize_session=False)
+    active = _get_active_season()
+    if not active:
+        flash('No active season')
+        return redirect(url_for('bids_logs'))
+
+    Bid.query.filter_by(season_id=active.id).delete(synchronize_session=False)
     active_auction = _get_active_auction()
     if active_auction:
         _recompute_active_auction_from_bids(active_auction)
     db.session.commit()
     socketio.emit('auction_state', _auction_payload(_get_active_auction()))
-    flash('All bid logs deleted')
-    return redirect(url_for('bids_logs'))
+    flash(f'Cleared bid logs for {active.name} only')
+    return redirect(url_for('bids_logs', season_id=active.id))
+
+
+@app.route('/seasons/close', methods=['POST'])
+def close_season():
+    new_name = request.form.get('new_season_name', '').strip() or None
+    try:
+        closed, opened = _close_active_season(new_season_name=new_name)
+        socketio.emit('auction_state', _auction_payload(_get_active_auction()))
+        flash(f'Closed {closed.name}. Opened {opened.name}. Create new teams for the new season.')
+    except ValueError as e:
+        flash(str(e))
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Failed to close season: {e}')
+    return redirect(url_for('index', tab='teams'))
+
+
+@app.route('/api/players/<int:player_id>/history')
+def api_player_history(player_id: int):
+    player = Player.query.get_or_404(player_id)
+    assignments = (
+        SeasonAssignment.query
+        .filter_by(player_id=player.id)
+        .options(
+            joinedload(SeasonAssignment.season),
+            joinedload(SeasonAssignment.team),
+            joinedload(SeasonAssignment.auction),
+        )
+        .order_by(SeasonAssignment.season_id.desc())
+        .all()
+    )
+    return jsonify({
+        'player': {
+            'id': player.id,
+            'name': player.name,
+            'rollNo': player.roll_no,
+            'category': player.category,
+        },
+        'history': [
+            {
+                'seasonId': a.season_id,
+                'seasonName': a.season.name if a.season else None,
+                'seasonStatus': a.season.status if a.season else None,
+                'teamId': a.team_id,
+                'teamName': a.team.name if a.team else None,
+                'teamAcronym': a.team.acronym if a.team else None,
+                'soldPrice': int(a.sold_price or 0),
+                'isCaptain': bool(a.is_captain),
+                'auctionId': a.auction_id,
+                'auctionStatus': a.auction.status if a.auction else None,
+            }
+            for a in assignments
+        ],
+    })
 
 
 @app.route('/teams/add', methods=['POST'])
@@ -1176,10 +1654,12 @@ def add_team():
         flash('Team name and acronym are required')
         return redirect(url_for('index', tab='teams'))
 
+    active_season = _require_active_season()
     team = Team(
         name=t_name,
         acronym=t_acro,
         budget=int(t_budget) if t_budget.isdigit() else 10000,
+        season_id=active_season.id,
     )
     captain_player = None
     if captain_player_id and captain_player_id.isdigit():
@@ -1196,8 +1676,16 @@ def add_team():
         captain_player.is_captain = True
         captain_player.team_id = team.id
         db.session.commit()
+        _upsert_season_assignment(
+            season_id=active_season.id,
+            player=captain_player,
+            team_id=team.id,
+            sold_price=0,
+            is_captain=True,
+        )
+        db.session.commit()
 
-    flash(f'Team {t_name} added!')
+    flash(f'Team {t_name} added to {active_season.name}!')
     return redirect(url_for('index', tab='teams'))
 
 
@@ -1369,6 +1857,7 @@ def start_auction(data):
     if existing:
         _finalize_auction_as_unsold(existing)
 
+    season = _require_active_season()
     auction = Auction(
         player_id=player.id,
         status='ACTIVE',
@@ -1376,6 +1865,7 @@ def start_auction(data):
         current_bid=base_price,
         min_increment=min_increment,
         leading_team_id=None,
+        season_id=season.id,
         started_at=datetime.utcnow(),
     )
     db.session.add(auction)
@@ -1403,6 +1893,7 @@ def start_random_auction(data):
     if existing:
         _finalize_auction_as_unsold(existing)
 
+    season = _require_active_season()
     auction = Auction(
         player_id=player.id,
         status='ACTIVE',
@@ -1410,6 +1901,7 @@ def start_random_auction(data):
         current_bid=base_price,
         min_increment=min_increment,
         leading_team_id=None,
+        season_id=season.id,
         started_at=datetime.utcnow(),
     )
     db.session.add(auction)
@@ -1425,10 +1917,17 @@ def bid_increment(data):
         return
 
     team_id = int(data.get('teamId'))
-    increment = int(data.get('increment', auction.min_increment))
-    if increment <= 0:
-        emit('error_message', {'message': 'Increment must be > 0'})
-        return
+    is_opening = auction.leading_team_id is None
+
+    if is_opening:
+        # First claim locks the player at base price (no increment required).
+        new_amount = int(auction.base_price)
+    else:
+        increment = int(data.get('increment', auction.min_increment))
+        if increment <= 0:
+            emit('error_message', {'message': 'Increment must be > 0'})
+            return
+        new_amount = auction.current_bid + increment
 
     team = Team.query.get(team_id)
     if not team:
@@ -1438,7 +1937,6 @@ def bid_increment(data):
         emit('error_message', {'message': f"{team.acronym} is archived and cannot bid"})
         return
 
-    new_amount = auction.current_bid + increment
     remaining = team.budget - team.budget_used
     if new_amount > remaining:
         emit('error_message', {'message': f"{team.acronym} doesn't have enough purse for {new_amount} (remaining {remaining})"})
@@ -1446,7 +1944,14 @@ def bid_increment(data):
 
     auction.current_bid = new_amount
     auction.leading_team_id = team.id
-    db.session.add(Bid(auction_id=auction.id, team_id=team.id, amount=new_amount))
+    if not auction.season_id:
+        auction.season_id = team.season_id or (_get_active_season().id if _get_active_season() else None)
+    db.session.add(Bid(
+        auction_id=auction.id,
+        team_id=team.id,
+        amount=new_amount,
+        season_id=auction.season_id,
+    ))
     db.session.commit()
 
     socketio.emit('auction_state', _auction_payload(auction))
@@ -1525,10 +2030,16 @@ def sell_player():
         return
 
     team = Team.query.get(auction.leading_team_id)
-    if team and bool(getattr(team, 'is_archived', False)):
+    if not team:
+        emit('error_message', {'message': 'Leading team no longer exists'})
+        return
+    if bool(getattr(team, 'is_archived', False)):
         emit('error_message', {'message': f"{team.acronym} is archived and cannot buy"})
         return
     player = auction.player
+    if not player:
+        emit('error_message', {'message': 'Player not found for active auction'})
+        return
     price = auction.current_bid
     remaining = team.budget - team.budget_used
     if price > remaining:
@@ -1543,6 +2054,18 @@ def sell_player():
 
     auction.status = 'SOLD'
     auction.ended_at = datetime.utcnow()
+    if not auction.season_id:
+        auction.season_id = team.season_id or (_get_active_season().id if _get_active_season() else None)
+
+    if auction.season_id:
+        _upsert_season_assignment(
+            season_id=auction.season_id,
+            player=player,
+            team_id=team.id,
+            sold_price=price,
+            is_captain=False,
+            auction_id=auction.id,
+        )
 
     db.session.commit()
     socketio.emit('auction_state', _auction_payload(_get_active_auction()))
@@ -1710,6 +2233,15 @@ def refund_player_from_team(team_id: int, player_id: int):
 def delete_team(team_id: int):
     team = Team.query.get_or_404(team_id)
 
+    # Refuse deleting teams that belong to a closed season or have season assignment history.
+    season = team.season
+    if season and season.status == 'CLOSED':
+        flash('Cannot delete a team from a closed season. Use Flask-Admin only if you must purge.')
+        return redirect(url_for('archived_teams'))
+    if SeasonAssignment.query.filter_by(team_id=team.id).first():
+        flash('Cannot delete a team with season assignment history. Archive it instead, or purge via Flask-Admin.')
+        return redirect(url_for('index', tab='teams') if not team.is_archived else url_for('archived_teams'))
+
     # Hard delete: remove all data related to this team.
     # - delete bids made by this team
     # - detach any players assigned to this team (and reset them to be re-auctionable)
@@ -1763,6 +2295,13 @@ def archive_team(team_id: int):
 @app.route('/teams/<int:team_id>/unarchive', methods=['POST'])
 def unarchive_team(team_id: int):
     team = Team.query.get_or_404(team_id)
+    if team.season and team.season.status == 'CLOSED':
+        flash('Cannot unarchive a team from a closed season. Create new teams in the active season instead.')
+        return redirect(url_for('archived_teams'))
+    active = _get_active_season()
+    if active and team.season_id and team.season_id != active.id:
+        flash('Cannot unarchive a team that does not belong to the active season.')
+        return redirect(url_for('archived_teams'))
     team.is_archived = False
     db.session.commit()
     socketio.emit('auction_state', _auction_payload(_get_active_auction()))

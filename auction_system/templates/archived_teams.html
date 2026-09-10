@@ -33,7 +33,7 @@
     <div class="d-flex justify-content-between align-items-center">
         <div>
             <h3 class="mb-0">Archived Teams</h3>
-            <div class="text-muted">History preserved • Not available for bidding</div>
+            <div class="text-muted">History preserved • Not available for bidding. Closed-season rosters come from season snapshots.</div>
         </div>
         <div class="text-muted small">Total: {{ teams|length }}</div>
     </div>
@@ -46,7 +46,7 @@
                         <tr>
                             <th>Photo</th>
                             <th>Team</th>
-                            <th>Captain</th>
+                            <th>Season</th>
                             <th>Players</th>
                             <th>Used</th>
                             <th>Remaining</th>
@@ -56,6 +56,7 @@
                     </thead>
                     <tbody>
                         {% for t in teams %}
+                        {% set roster = roster_by_team.get(t.id, []) %}
                         <tr>
                             <td style="width:70px;">
                                 {% if t.photo_path %}
@@ -70,13 +71,14 @@
                                 <div class="mt-1"><span class="badge text-bg-secondary">ARCHIVED</span></div>
                             </td>
                             <td>
-                                {% if t.captain_player %}
-                                    {{ t.captain_player.name }}
+                                {% if t.season %}
+                                    <div class="fw-semibold">{{ t.season.name }}</div>
+                                    <div class="text-muted small">{{ t.season.status }}</div>
                                 {% else %}
                                     <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
-                            <td>{{ t.players|length }}</td>
+                            <td>{{ roster|length }}</td>
                             <td>{{ t.budget_used }}</td>
                             <td class="fw-bold {% if (t.budget - t.budget_used) < 0 %}text-danger{% else %}text-success{% endif %}">
                                 {{ t.budget - t.budget_used }}
@@ -85,18 +87,22 @@
                                 <button class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#roster{{ t.id }}">View</button>
                             </td>
                             <td class="text-nowrap">
+                                {% if t.season and t.season.status == 'CLOSED' %}
+                                    <span class="text-muted small">Closed season</span>
+                                {% else %}
                                 <form action="/teams/{{ t.id }}/unarchive" method="post" class="d-inline">
                                     <button class="btn btn-sm btn-outline-success" type="submit" onclick="return confirm('Unarchive team? It will re-appear in bidding buttons.')">Unarchive</button>
                                 </form>
+                                {% endif %}
                                 <form action="/teams/{{ t.id }}/delete" method="post" class="d-inline">
-                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete team? If it has bidding history, it will remain archived instead.')">Delete</button>
+                                    <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete this team permanently?\n\nClosed-season teams and teams with assignment history cannot be deleted from here.')">Delete</button>
                                 </form>
                             </td>
                         </tr>
                         <tr class="collapse" id="roster{{ t.id }}">
                             <td colspan="8">
                                 <div class="row g-2">
-                                    {% for p in t.players %}
+                                    {% for p in roster %}
                                         <div class="col-md-6 col-lg-4">
                                             <div class="border rounded p-2">
                                                 <div class="fw-semibold">{{ p.name }}</div>
@@ -104,16 +110,19 @@
                                                 <div class="mt-1">
                                                     {% if p.is_captain %}
                                                         <span class="badge text-bg-dark">CAPTAIN</span>
-                                                    {% elif p.is_sold or p.auction_tag == 'SOLD' %}
+                                                    {% elif p.sold_price %}
                                                         <span class="badge text-bg-success">SOLD {{ p.sold_price }}</span>
                                                     {% else %}
                                                         <span class="badge text-bg-secondary">IN TEAM</span>
+                                                    {% endif %}
+                                                    {% if p.from_snapshot %}
+                                                        <span class="badge text-bg-light text-dark">SNAPSHOT</span>
                                                     {% endif %}
                                                 </div>
                                             </div>
                                         </div>
                                     {% else %}
-                                        <div class="text-muted">No players assigned yet.</div>
+                                        <div class="text-muted">No players in snapshot or live roster.</div>
                                     {% endfor %}
                                 </div>
                             </td>
