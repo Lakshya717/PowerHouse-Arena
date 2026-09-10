@@ -1,12 +1,14 @@
 import json
 import os
 import sys
+import mimetypes
 from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, flash, redirect, render_template, request, url_for
 from flask_sqlalchemy import SQLAlchemy
 from flask_socketio import SocketIO, emit, join_room
+from werkzeug.utils import secure_filename
 
 
 def _project_root() -> Path:
@@ -26,6 +28,10 @@ app = Flask(__name__)
 app.secret_key = os.environ.get('SCOREBOARD_SECRET_KEY', 'scoreboard-dev-key')
 app.config['SQLALCHEMY_DATABASE_URI'] = _sqlite_uri(_auction_db_path())
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+UPLOAD_ROOT = _project_root() / 'uploads'
+SCOREBOARD_ANIM_DIR = UPLOAD_ROOT / 'scoreboard_animations'
+SCOREBOARD_ANIM_DIR.mkdir(parents=True, exist_ok=True)
 
 # Use threading to match your existing auction app configuration.
 db = SQLAlchemy(app)
@@ -117,9 +123,72 @@ class CricketEvent(db.Model):
     state_before_json = db.Column(db.Text, nullable=False)
 
 
+class CricketOverlayAsset(db.Model):
+    __tablename__ = 'cricket_overlay_asset'
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    name = db.Column(db.String(120), nullable=False)
+    rel_path = db.Column(db.String(255), nullable=False)  # relative to project uploads/
+    mime_type = db.Column(db.String(120), nullable=True)
+
+
+class CricketOverlayEvent(db.Model):
+    __tablename__ = 'cricket_overlay_event'
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    match_id = db.Column(db.Integer, nullable=False, index=True)
+    kind = db.Column(db.String(30), nullable=False)  # SIX | FOUR | WICKET | CUSTOM
+
+    asset_id = db.Column(db.Integer, nullable=True)
+    text = db.Column(db.String(120), nullable=True)
+    show_text = db.Column(db.Boolean, nullable=False, default=True)
+    duration_ms = db.Column(db.Integer, nullable=False, default=2000)
+
+
+class CricketOverlayPreset(db.Model):
+    __tablename__ = 'cricket_overlay_preset'
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    label = db.Column(db.String(80), nullable=False)  # button label
+    kind = db.Column(db.String(30), nullable=False, default='CUSTOM')
+
+    asset_id = db.Column(db.Integer, nullable=True)
+    text = db.Column(db.String(120), nullable=True)
+    show_text = db.Column(db.Boolean, nullable=False, default=True)
+    duration_ms = db.Column(db.Integer, nullable=False, default=2000)
+
+    # Optional: map this preset to an automatic trigger.
+    auto_for_kind = db.Column(db.String(30), nullable=True)  # FOUR | SIX | WICKET
+
+
 def ensure_schema():
-    """Create scoreboard tables if they don't exist."""
+    """Create/upgrade scoreboard tables (SQLite-friendly, best effort)."""
     db.create_all()
+
+    try:
+        engine = db.engine
+    except Exception:
+        return
+
+    def _cols(table_name: str) -> set[str]:
+        with engine.connect() as conn:
+            rows = conn.exec_driver_sql(f"PRAGMA table_info({table_name})").fetchall()
+        return {r[1] for r in rows}
+
+    with engine.begin() as conn:
+        # Add columns introduced after initial creation.
+        try:
+            overlay_cols = _cols('cricket_overlay_event')
+            if 'show_text' not in overlay_cols:
+                conn.exec_driver_sql("ALTER TABLE cricket_overlay_event ADD COLUMN show_text BOOLEAN DEFAULT 1")
+        except Exception:
+            pass
 
 
 # --- Helpers ---
@@ -346,6 +415,48 @@ def _broadcast_state(match_id: int) -> None:
     socketio.emit('score_state', _match_state(match_id), room=f"match_{match_id}")
 
 
+def _asset_url(asset: CricketOverlayAsset | None) -> str | None:
+    if not asset:
+        return None
+    # Serve directly from uploads folder via the auction app? For now serve from this app.
+    return url_for('scoreboard_upload', filename=asset.rel_path.replace('\\', '/'), _external=False)
+
+
+def _trigger_overlay(
+    match_id: int,
+    kind: str,
+    *,
+    asset_id: int | None = None,
+    text: str | None = None,
+    show_text: bool = True,
+    duration_ms: int = 2000,
+) -> None:
+    e = CricketOverlayEvent(
+        match_id=match_id,
+        kind=kind,
+        asset_id=asset_id,
+        text=(text or '').strip() or None,
+        show_text=bool(show_text),
+        duration_ms=max(500, int(duration_ms or 2000)),
+    )
+    db.session.add(e)
+
+
+def _auto_overlay_from_preset(match_id: int, kind: str) -> bool:
+    p = CricketOverlayPreset.query.filter_by(auto_for_kind=kind).order_by(CricketOverlayPreset.id.desc()).first()
+    if not p:
+        return False
+    _trigger_overlay(
+        match_id,
+        kind,
+        asset_id=p.asset_id,
+        text=p.text,
+        show_text=bool(p.show_text),
+        duration_ms=int(p.duration_ms or 2000),
+    )
+    return True
+
+
 def _eligible_batters(team_id: int) -> list[Player]:
     return (
         Player.query
@@ -436,6 +547,18 @@ def admin_match(match_id: int):
     m = CricketMatch.query.get_or_404(match_id)
     innings = _active_innings(match_id) or _current_innings(match_id)
 
+    has_asset_mgmt = (
+        'delete_overlay_asset' in app.view_functions
+        and 'replace_overlay_asset' in app.view_functions
+    )
+
+    has_preset_mgmt = (
+        'add_overlay_preset' in app.view_functions
+        and 'update_overlay_preset' in app.view_functions
+        and 'delete_overlay_preset' in app.view_functions
+        and 'trigger_overlay_preset' in app.view_functions
+    )
+
     teams = {
         m.team1_id: Team.query.get(m.team1_id),
         m.team2_id: Team.query.get(m.team2_id),
@@ -472,7 +595,11 @@ def admin_match(match_id: int):
             .all()
         )
 
+    assets = CricketOverlayAsset.query.order_by(CricketOverlayAsset.id.desc()).all()
+    presets = CricketOverlayPreset.query.order_by(CricketOverlayPreset.id.desc()).all()
+
     overlay_url = url_for('overlay', match_id=match_id, _external=True)
+    event_overlay_url = url_for('event_overlay', match_id=match_id, _external=True)
     public_url = url_for('public', match_id=match_id, _external=True)
 
     return render_template(
@@ -489,10 +616,248 @@ def admin_match(match_id: int):
         target_for_next=target_for_next,
         next_innings_no=next_innings_no,
         overlay_url=overlay_url,
+        event_overlay_url=event_overlay_url,
         public_url=public_url,
         state=_match_state(match_id),
         recent_events=events,
+        assets=assets,
+        presets=presets,
+        has_asset_mgmt=has_asset_mgmt,
+        has_preset_mgmt=has_preset_mgmt,
     )
+
+
+@app.route('/admin/overlay/assets/upload', methods=['POST'])
+def upload_overlay_asset():
+    file = request.files.get('asset')
+    name = (request.form.get('name') or '').strip()
+    if not file or not getattr(file, 'filename', ''):
+        flash('Please choose an animation file')
+        return redirect(request.referrer or url_for('home'))
+
+    original = secure_filename(file.filename)
+    if not original:
+        flash('Invalid filename')
+        return redirect(request.referrer or url_for('home'))
+
+    stamp = datetime.utcnow().strftime('%Y%m%d%H%M%S%f')
+    base, ext = os.path.splitext(original)
+    ext = (ext or '').lower()
+    if ext not in ('.gif', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.webm'):
+        flash('Supported: gif, png/jpg/webp, mp4, webm')
+        return redirect(request.referrer or url_for('home'))
+
+    final = f"{base}_{stamp}{ext}".lower()
+    abs_path = SCOREBOARD_ANIM_DIR / final
+    file.save(str(abs_path))
+
+    rel_path = f"scoreboard_animations/{final}"
+    mime, _ = mimetypes.guess_type(final)
+    asset = CricketOverlayAsset(
+        name=name or base,
+        rel_path=rel_path,
+        mime_type=mime or None,
+    )
+    db.session.add(asset)
+    db.session.commit()
+
+    flash('Animation uploaded')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/overlay/assets/<int:asset_id>/delete', methods=['POST'])
+def delete_overlay_asset(asset_id: int):
+    asset = CricketOverlayAsset.query.get_or_404(asset_id)
+    rel = asset.rel_path
+    db.session.delete(asset)
+    db.session.commit()
+
+    # Best-effort delete the file.
+    try:
+        abs_path = (UPLOAD_ROOT / rel).resolve()
+        if abs_path.is_file() and abs_path.as_posix().startswith(UPLOAD_ROOT.resolve().as_posix()):
+            abs_path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    flash('Animation deleted')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/overlay/assets/<int:asset_id>/replace', methods=['POST'])
+def replace_overlay_asset(asset_id: int):
+    asset = CricketOverlayAsset.query.get_or_404(asset_id)
+    file = request.files.get('asset')
+    if not file or not getattr(file, 'filename', ''):
+        flash('Please choose a replacement file')
+        return redirect(request.referrer or url_for('home'))
+
+    original = secure_filename(file.filename)
+    if not original:
+        flash('Invalid filename')
+        return redirect(request.referrer or url_for('home'))
+
+    stamp = datetime.utcnow().strftime('%Y%m%d%H%M%S%f')
+    base, ext = os.path.splitext(original)
+    ext = (ext or '').lower()
+    if ext not in ('.gif', '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.webm'):
+        flash('Supported: gif, png/jpg/webp, mp4, webm')
+        return redirect(request.referrer or url_for('home'))
+
+    final = f"{base}_{stamp}{ext}".lower()
+    abs_path = SCOREBOARD_ANIM_DIR / final
+    file.save(str(abs_path))
+
+    old_rel = asset.rel_path
+    asset.rel_path = f"scoreboard_animations/{final}"
+    mime, _ = mimetypes.guess_type(final)
+    asset.mime_type = mime or asset.mime_type
+    db.session.commit()
+
+    try:
+        old_abs = (UPLOAD_ROOT / old_rel).resolve()
+        if old_abs.is_file() and old_abs.as_posix().startswith(UPLOAD_ROOT.resolve().as_posix()):
+            old_abs.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    flash('Animation replaced')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/overlay/presets/add', methods=['POST'])
+def add_overlay_preset():
+    label = (request.form.get('label') or '').strip()
+    if not label:
+        flash('Preset label is required')
+        return redirect(request.referrer or url_for('home'))
+
+    kind = (request.form.get('kind') or 'CUSTOM').strip().upper() or 'CUSTOM'
+    if kind not in ('SIX', 'FOUR', 'WICKET', 'CUSTOM'):
+        kind = 'CUSTOM'
+
+    asset_raw = (request.form.get('asset_id') or '').strip()
+    asset_id = int(asset_raw) if asset_raw.isdigit() else None
+
+    text = (request.form.get('text') or '').strip() or None
+    show_text = (request.form.get('show_text') or '').strip().lower() in ('1', 'true', 'on', 'yes')
+
+    dur_raw = (request.form.get('duration_ms') or '').strip()
+    duration_ms = int(dur_raw) if dur_raw.isdigit() else 2000
+
+    auto_for = (request.form.get('auto_for_kind') or '').strip().upper() or None
+    if auto_for not in (None, '', 'FOUR', 'SIX', 'WICKET'):
+        auto_for = None
+    if auto_for == '':
+        auto_for = None
+
+    if auto_for:
+        # Ensure one preset per auto kind.
+        CricketOverlayPreset.query.filter_by(auto_for_kind=auto_for).update({'auto_for_kind': None})
+
+    p = CricketOverlayPreset(
+        label=label,
+        kind=kind,
+        asset_id=asset_id,
+        text=text,
+        show_text=bool(show_text),
+        duration_ms=max(500, int(duration_ms or 2000)),
+        auto_for_kind=auto_for,
+    )
+    db.session.add(p)
+    db.session.commit()
+    flash('Preset added')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/overlay/presets/<int:preset_id>/delete', methods=['POST'])
+def delete_overlay_preset(preset_id: int):
+    p = CricketOverlayPreset.query.get_or_404(preset_id)
+    db.session.delete(p)
+    db.session.commit()
+    flash('Preset deleted')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/overlay/presets/<int:preset_id>/update', methods=['POST'])
+def update_overlay_preset(preset_id: int):
+    p = CricketOverlayPreset.query.get_or_404(preset_id)
+    label = (request.form.get('label') or '').strip()
+    if not label:
+        flash('Preset label is required')
+        return redirect(request.referrer or url_for('home'))
+
+    kind = (request.form.get('kind') or p.kind or 'CUSTOM').strip().upper() or 'CUSTOM'
+    if kind not in ('SIX', 'FOUR', 'WICKET', 'CUSTOM'):
+        kind = 'CUSTOM'
+
+    asset_raw = (request.form.get('asset_id') or '').strip()
+    asset_id = int(asset_raw) if asset_raw.isdigit() else None
+
+    text = (request.form.get('text') or '').strip() or None
+    show_text = (request.form.get('show_text') or '').strip().lower() in ('1', 'true', 'on', 'yes')
+
+    dur_raw = (request.form.get('duration_ms') or '').strip()
+    duration_ms = int(dur_raw) if dur_raw.isdigit() else int(p.duration_ms or 2000)
+
+    auto_for = (request.form.get('auto_for_kind') or '').strip().upper() or None
+    if auto_for not in (None, '', 'FOUR', 'SIX', 'WICKET'):
+        auto_for = None
+    if auto_for == '':
+        auto_for = None
+    if auto_for:
+        CricketOverlayPreset.query.filter(CricketOverlayPreset.auto_for_kind == auto_for, CricketOverlayPreset.id != p.id).update({'auto_for_kind': None})
+
+    p.label = label
+    p.kind = kind
+    p.asset_id = asset_id
+    p.text = text
+    p.show_text = bool(show_text)
+    p.duration_ms = max(500, int(duration_ms or 2000))
+    p.auto_for_kind = auto_for
+    db.session.commit()
+    flash('Preset updated')
+    return redirect(request.referrer or url_for('home'))
+
+
+@app.route('/admin/match/<int:match_id>/overlay/trigger-preset/<int:preset_id>', methods=['POST'])
+def trigger_overlay_preset(match_id: int, preset_id: int):
+    CricketMatch.query.get_or_404(match_id)
+    p = CricketOverlayPreset.query.get_or_404(preset_id)
+    _trigger_overlay(
+        match_id,
+        p.kind or 'CUSTOM',
+        asset_id=p.asset_id,
+        text=p.text,
+        show_text=bool(p.show_text),
+        duration_ms=int(p.duration_ms or 2000),
+    )
+    db.session.commit()
+    flash(f'Triggered preset: {p.label}')
+    return redirect(url_for('admin_match', match_id=match_id))
+
+
+@app.route('/admin/match/<int:match_id>/overlay/trigger', methods=['POST'])
+def trigger_overlay(match_id: int):
+    CricketMatch.query.get_or_404(match_id)
+    kind = (request.form.get('kind') or '').strip().upper() or 'CUSTOM'
+    text = (request.form.get('text') or '').strip()
+
+    asset_raw = (request.form.get('asset_id') or '').strip()
+    asset_id = int(asset_raw) if asset_raw.isdigit() else None
+
+    dur_raw = (request.form.get('duration_ms') or '').strip()
+    duration_ms = int(dur_raw) if dur_raw.isdigit() else 2000
+
+    show_text = (request.form.get('show_text') or '').strip().lower() in ('1', 'true', 'on', 'yes')
+
+    if kind not in ('SIX', 'FOUR', 'WICKET', 'CUSTOM'):
+        kind = 'CUSTOM'
+
+    _trigger_overlay(match_id, kind, asset_id=asset_id, text=text or None, show_text=show_text, duration_ms=duration_ms)
+    db.session.commit()
+    flash(f'Triggered overlay: {kind}')
+    return redirect(url_for('admin_match', match_id=match_id))
 
 
 @app.route('/admin/match/<int:match_id>/start_innings', methods=['POST'])
@@ -575,6 +940,14 @@ def innings_action(innings_id: int):
             _record_event(i, 'RUNS', {'runs': runs})
             _apply_runs(i, runs)
 
+            # Auto-trigger special overlay for boundaries.
+            if runs == 4:
+                if not _auto_overlay_from_preset(i.match_id, 'FOUR'):
+                    _trigger_overlay(i.match_id, 'FOUR', text='FOUR', show_text=True, duration_ms=2000)
+            elif runs == 6:
+                if not _auto_overlay_from_preset(i.match_id, 'SIX'):
+                    _trigger_overlay(i.match_id, 'SIX', text='SIX', show_text=True, duration_ms=2500)
+
         elif action == 'WIDE':
             wide_runs = _as_int('wide_runs', 1)
             if wide_runs < 1:
@@ -611,6 +984,10 @@ def innings_action(innings_id: int):
                 raise ValueError('Pick which batter got out')
             _record_event(i, 'WICKET', {'outPlayerId': out_id, 'nextBatterId': next_id})
             _apply_wicket(i, out_id, next_id)
+
+            # Auto-trigger wicket overlay.
+            if not _auto_overlay_from_preset(i.match_id, 'WICKET'):
+                _trigger_overlay(i.match_id, 'WICKET', text='WICKET', show_text=True, duration_ms=2500)
 
         elif action == 'SWAP':
             _record_event(i, 'SWAP', {})
@@ -685,6 +1062,12 @@ def overlay(match_id: int):
     return render_template('overlay.html', match=m)
 
 
+@app.route('/event-overlay/<int:match_id>')
+def event_overlay(match_id: int):
+    m = CricketMatch.query.get_or_404(match_id)
+    return render_template('event_overlay.html', match=m)
+
+
 @app.route('/public/<int:match_id>')
 def public(match_id: int):
     m = CricketMatch.query.get_or_404(match_id)
@@ -694,6 +1077,46 @@ def public(match_id: int):
 @app.route('/api/match/<int:match_id>/state')
 def api_match_state(match_id: int):
     return _match_state(match_id)
+
+
+@app.route('/api/match/<int:match_id>/overlay/latest')
+def api_overlay_latest(match_id: int):
+    after_raw = (request.args.get('after') or '').strip()
+    after_id = int(after_raw) if after_raw.isdigit() else 0
+
+    e = (
+        CricketOverlayEvent.query
+        .filter(CricketOverlayEvent.match_id == match_id, CricketOverlayEvent.id > after_id)
+        .order_by(CricketOverlayEvent.id.asc())
+        .first()
+    )
+    if not e:
+        return {'event': None}
+
+    asset = CricketOverlayAsset.query.get(e.asset_id) if e.asset_id else None
+    return {
+        'event': {
+            'id': e.id,
+            'kind': e.kind,
+            'text': e.text,
+            'showText': bool(getattr(e, 'show_text', True)),
+            'durationMs': int(e.duration_ms or 2000),
+            'createdAt': (e.created_at.isoformat() + 'Z') if e.created_at else None,
+            'asset': {
+                'id': asset.id,
+                'name': asset.name,
+                'url': _asset_url(asset),
+                'mimeType': asset.mime_type,
+            } if asset else None,
+        }
+    }
+
+
+@app.route('/uploads/<path:filename>')
+def scoreboard_upload(filename: str):
+    from flask import send_from_directory
+    # Serve from uploads root (Werkzeug blocks path traversal).
+    return send_from_directory(str(UPLOAD_ROOT), filename)
 
 
 if __name__ == '__main__':

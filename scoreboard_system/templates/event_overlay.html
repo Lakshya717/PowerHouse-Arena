@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Event Overlay · Match {{ match.id }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='event_overlay.css') }}" />
+</head>
+<body>
+  <div class="stage" id="stage" aria-live="polite">
+    <div class="label" id="label" hidden></div>
+    <img class="media" id="img" alt="" hidden />
+    <video class="media" id="vid" hidden muted playsinline></video>
+  </div>
+
+  <script>
+    const matchId = {{ match.id }};
+    let lastEventId = 0;
+    let hideTimer = null;
+
+    const elLabel = document.getElementById('label');
+    const elImg = document.getElementById('img');
+    const elVid = document.getElementById('vid');
+
+    function clearMedia() {
+      elImg.hidden = true;
+      elImg.removeAttribute('src');
+
+      elVid.hidden = true;
+      try { elVid.pause(); } catch (e) {}
+      elVid.removeAttribute('src');
+      elVid.load();
+
+      elLabel.hidden = true;
+      elLabel.textContent = '';
+
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+    }
+
+    function showEvent(ev) {
+      clearMedia();
+
+      const duration = Math.max(500, Number(ev.durationMs || 2000));
+      const text = ev.text || ev.kind || '';
+      const showText = (ev.showText === undefined) ? true : Boolean(ev.showText);
+
+      if (showText && text) {
+        elLabel.textContent = text;
+        elLabel.hidden = false;
+      }
+
+      const asset = ev.asset;
+      const url = asset && asset.url ? asset.url : null;
+      const mime = asset && asset.mimeType ? String(asset.mimeType) : '';
+
+      if (url) {
+        const isVideo = mime.startsWith('video/') || url.endsWith('.mp4') || url.endsWith('.webm');
+        if (isVideo) {
+          elVid.src = url;
+          elVid.hidden = false;
+          elVid.currentTime = 0;
+          elVid.play().catch(() => {});
+        } else {
+          elImg.src = url;
+          elImg.hidden = false;
+        }
+      }
+
+      hideTimer = setTimeout(() => clearMedia(), duration);
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch(`/api/match/${matchId}/overlay/latest?after=${lastEventId}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.event) {
+          const ev = data.event;
+          lastEventId = Math.max(lastEventId, Number(ev.id || 0));
+          showEvent(ev);
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    clearMedia();
+    setInterval(poll, 400);
+    poll();
+  </script>
+</body>
+</html>

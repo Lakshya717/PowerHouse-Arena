@@ -31,8 +31,234 @@
     <section class="card">
       <h2>OBS browser source URLs</h2>
       <div class="mono">Overlay: {{ overlay_url }}</div>
+      <div class="mono">Event overlay (Six/Four/Wicket): {{ event_overlay_url }}</div>
       <div class="mono">Public: {{ public_url }}</div>
       <p class="hint">Tip: in OBS add a Browser Source and paste the Overlay URL.</p>
+    </section>
+
+    <section class="card">
+      <h2>Overlay animations</h2>
+
+      <h3>Upload animation</h3>
+      <form method="post" action="{{ url_for('upload_overlay_asset') }}" enctype="multipart/form-data" class="grid">
+        <label>
+          Name (optional)
+          <input name="name" placeholder="e.g. Six fireworks" />
+        </label>
+        <label>
+          File
+          <input type="file" name="asset" accept=".gif,.png,.jpg,.jpeg,.webp,.mp4,.webm" required />
+        </label>
+        <div class="row">
+          <button type="submit">Upload</button>
+          <span class="hint">Supported: GIF/PNG/JPG/WebP/MP4/WebM</span>
+        </div>
+      </form>
+
+      <h3>Trigger animation</h3>
+      <form method="post" action="{{ url_for('trigger_overlay', match_id=match.id) }}" class="grid">
+        <label>
+          Animation (optional)
+          <select name="asset_id">
+            <option value="">(none)</option>
+            {% for a in assets %}
+              <option value="{{ a.id }}">#{{ a.id }} · {{ a.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          Duration (ms)
+          <input name="duration_ms" inputmode="numeric" value="2000" />
+        </label>
+        <label>
+          Text (optional)
+          <input name="text" placeholder="e.g. SIX!" />
+        </label>
+        <label>
+          Show text
+          <select name="show_text">
+            <option value="1" selected>Yes</option>
+            <option value="0">No</option>
+          </select>
+        </label>
+        <div class="row">
+          <button type="submit" name="kind" value="FOUR">Trigger FOUR</button>
+          <button type="submit" name="kind" value="SIX">Trigger SIX</button>
+          <button type="submit" name="kind" value="WICKET">Trigger WICKET</button>
+          <button type="submit" name="kind" value="CUSTOM">Trigger CUSTOM</button>
+        </div>
+        <p class="hint">These appear on the separate “Event overlay” OBS source.</p>
+      </form>
+
+      {% if has_asset_mgmt and assets %}
+        <h3>Manage uploaded files</h3>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>File</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in assets %}
+              <tr>
+                <td>#{{ a.id }}</td>
+                <td>{{ a.name }}</td>
+                <td class="mono">{{ a.rel_path }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('delete_overlay_asset', asset_id=a.id) }}" class="inline">
+                    <button type="submit" class="warn">Delete</button>
+                  </form>
+                  <form method="post" action="{{ url_for('replace_overlay_asset', asset_id=a.id) }}" enctype="multipart/form-data" class="inline">
+                    <input type="file" name="asset" accept=".gif,.png,.jpg,.jpeg,.webp,.mp4,.webm" required class="small" />
+                    <button type="submit">Replace</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+
+      {% if has_preset_mgmt %}
+      <h2>Trigger buttons (presets)</h2>
+      <p class="hint">Create your own buttons for any animation/text. You can also map one preset to auto FOUR/SIX/WICKET.</p>
+
+      <h3>Add preset</h3>
+      <form method="post" action="{{ url_for('add_overlay_preset') }}" class="grid">
+        <label>
+          Button label
+          <input name="label" placeholder="e.g. Sponsor" required />
+        </label>
+        <label>
+          Kind
+          <select name="kind">
+            <option value="CUSTOM" selected>CUSTOM</option>
+            <option value="FOUR">FOUR</option>
+            <option value="SIX">SIX</option>
+            <option value="WICKET">WICKET</option>
+          </select>
+        </label>
+        <label>
+          Animation (optional)
+          <select name="asset_id">
+            <option value="">(none)</option>
+            {% for a in assets %}
+              <option value="{{ a.id }}">#{{ a.id }} · {{ a.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          Duration (ms)
+          <input name="duration_ms" inputmode="numeric" value="2000" />
+        </label>
+        <label>
+          Text (optional)
+          <input name="text" placeholder="(leave empty for no text)" />
+        </label>
+        <label>
+          Show text
+          <select name="show_text">
+            <option value="1" selected>Yes</option>
+            <option value="0">No</option>
+          </select>
+        </label>
+        <label>
+          Auto map (optional)
+          <select name="auto_for_kind">
+            <option value="" selected>(none)</option>
+            <option value="FOUR">Auto FOUR</option>
+            <option value="SIX">Auto SIX</option>
+            <option value="WICKET">Auto WICKET</option>
+          </select>
+        </label>
+        <div class="row">
+          <button type="submit">Add preset</button>
+        </div>
+      </form>
+
+      {% if presets %}
+        <h3>Use presets</h3>
+        <div class="btnrow">
+          {% for p in presets %}
+            <form method="post" action="{{ url_for('trigger_overlay_preset', match_id=match.id, preset_id=p.id) }}">
+              <button type="submit">{{ p.label }}</button>
+            </form>
+          {% endfor %}
+        </div>
+
+        <h3>Manage presets</h3>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Label</th>
+              <th>Kind</th>
+              <th>Auto</th>
+              <th>Animation</th>
+              <th>Text</th>
+              <th>Show</th>
+              <th>Duration</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in presets %}
+              <tr>
+                <td>#{{ p.id }}</td>
+                <td>
+                  <input name="label" value="{{ p.label }}" class="small" form="preset-form-{{ p.id }}" />
+                </td>
+                <td>
+                    <select name="kind" class="small" form="preset-form-{{ p.id }}">
+                      <option value="CUSTOM" {% if p.kind == 'CUSTOM' %}selected{% endif %}>CUSTOM</option>
+                      <option value="FOUR" {% if p.kind == 'FOUR' %}selected{% endif %}>FOUR</option>
+                      <option value="SIX" {% if p.kind == 'SIX' %}selected{% endif %}>SIX</option>
+                      <option value="WICKET" {% if p.kind == 'WICKET' %}selected{% endif %}>WICKET</option>
+                    </select>
+                </td>
+                <td>
+                    <select name="auto_for_kind" class="small" form="preset-form-{{ p.id }}">
+                      <option value="" {% if not p.auto_for_kind %}selected{% endif %}>(none)</option>
+                      <option value="FOUR" {% if p.auto_for_kind == 'FOUR' %}selected{% endif %}>FOUR</option>
+                      <option value="SIX" {% if p.auto_for_kind == 'SIX' %}selected{% endif %}>SIX</option>
+                      <option value="WICKET" {% if p.auto_for_kind == 'WICKET' %}selected{% endif %}>WICKET</option>
+                    </select>
+                </td>
+                <td>
+                    <select name="asset_id" class="small" form="preset-form-{{ p.id }}">
+                      <option value="" {% if not p.asset_id %}selected{% endif %}>(none)</option>
+                      {% for a in assets %}
+                        <option value="{{ a.id }}" {% if p.asset_id == a.id %}selected{% endif %}>#{{ a.id }} {{ a.name }}</option>
+                      {% endfor %}
+                    </select>
+                </td>
+                <td><input name="text" value="{{ p.text or '' }}" class="small" form="preset-form-{{ p.id }}" /></td>
+                <td>
+                    <select name="show_text" class="small" form="preset-form-{{ p.id }}">
+                      <option value="1" {% if p.show_text %}selected{% endif %}>Yes</option>
+                      <option value="0" {% if not p.show_text %}selected{% endif %}>No</option>
+                    </select>
+                </td>
+                <td><input name="duration_ms" value="{{ p.duration_ms }}" inputmode="numeric" class="small" form="preset-form-{{ p.id }}" /></td>
+                <td>
+                  <form id="preset-form-{{ p.id }}" method="post" action="{{ url_for('update_overlay_preset', preset_id=p.id) }}" class="inline"></form>
+                  <button type="submit" form="preset-form-{{ p.id }}">Save</button>
+                  <form method="post" action="{{ url_for('delete_overlay_preset', preset_id=p.id) }}" class="inline">
+                    <button type="submit" class="warn">Delete</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+      {% else %}
+      <h2>Trigger buttons (presets)</h2>
+      <p class="hint">Restart the scoreboard server to enable presets.</p>
+      {% endif %}
     </section>
 
     <section class="card">
