@@ -133,7 +133,7 @@ SiteSettings (singleton id=1)
 | --- | --- |
 | `Season` | Draft cycle. `name`, `status`, `started_at`, `ended_at`, `notes`. |
 | `Team` | `name`, `acronym`, `budget`, `budget_used`, `is_archived`, `season_id`, `captain_player_id`, `photo_path`. Archived / closed-season teams cannot bid. |
-| `Player` | Identity is `roll_no` (unique). Skills: `category`, `batting_hand`, `bowling_hand`, `bowling_style`. Optional `mobile_no`, `photo_path`. |
+| `Player` | Identity is `roll_no` (unique). Skills: `category`, `batting_hand`, `bowling_hand`, `bowling_style`. Optional `mobile_no`, `photo_path`. Past stats: `performance_profile` (JSON text). |
 | `Auction` | One lot: `player_id`, `base_price`, `current_bid`, `min_increment`, `leading_team_id`, `season_id`. |
 | `Bid` | Immutable-ish log of a claim/raise. Deleting a bid on an **ACTIVE** auction recomputes `current_bid` / `leading_team_id`. |
 | `SeasonAssignment` | Snapshot: player ↔ team for a season (`sold_price`, `is_captain`, `auction_id`). Unique `(season_id, player_id)`. |
@@ -170,8 +170,36 @@ Purse remaining is always `budget - budget_used`. `budget_used` only changes on 
 | Include in season | `POST /players/<id>/include` | Removes active-season exclusion. |
 | Exclude missing from CSV | `POST /players/exclude-missing-from-csv` | Roster CSV (`ROLL NO:` / `ROLL NO`); excludes DB players absent from the file. Skips sold/captain/assigned. |
 | CSV import | `POST /upload` → `process_csv_smartly` | Skips existing roll numbers. May backfill missing photos. |
+| Performance import | `POST /players/import-performance` or `scripts/import_season2_leaderboards.py` | Batting + bowling leaderboard CSVs → `Player.performance_profile` (match by normalized name). Upserts one season block. |
+| Detail page | `GET /players/<id>` | Identity, past performance grids, auction history. |
 | Category / pipeline filter | Dashboard JS | Category + All / In pipeline / Out this season. |
-| History API | `GET /api/players/<id>/history` | SeasonAssignment list (not wired in dashboard UI yet). |
+| History API | `GET /api/players/<id>/history` | SeasonAssignment list. |
+| Detail API | `GET /api/players/<id>/detail` | Player + performance JSON + auction history (used by live modal). |
+
+#### Performance profile JSON
+
+Stored on `Player.performance_profile` as text. Shape:
+
+```
+{
+  schemaVersion: 1,
+  seasons: [{
+    seasonName, teamName?, source?,
+    batting?: { title, fields: [{ label, value }] },
+    bowling?: { title, fields: [{ label, value }] }
+  }]
+}
+```
+
+Import matches CSV `Player Name` to `Player.name` via `_normalize_player_name` (lowercase, strip punctuation, collapse spaces). Re-import replaces the named season block only.
+
+CLI (repo root):
+
+```
+python scripts/import_season2_leaderboards.py
+```
+
+Defaults: `data/Season 2/Batting Leaderboard 1847575.csv` and bowling counterpart (folder name only — stats are stored as **Season 1**). Default `season_name` is `Season 1`.
 
 CSV columns are uppercased after `str.strip`. Expected headers:
 
@@ -235,6 +263,10 @@ Bid buttons disable when the next amount exceeds that team’s remaining purse. 
 
 Spectator page. Listens for `auction_state` and `sold_notice`. Shows player, bid, leading team, team purses/rosters. No bidding controls.
 
+- Active player: full batting and bowling tables under the photo (latest past season from `/api/players/<id>/detail`).
+- Click active player name/photo or a roster row → full-screen modal loads `GET /api/players/<id>/detail` (performance + auction history). Close via ×, backdrop, or Escape.
+- Hover tooltip on roster rows remains as a quick peek.
+
 ### 5.6 Bid logs (`/bids`)
 
 - Filter by `?season_id=`. Defaults to active season.
@@ -274,6 +306,9 @@ Prefer dashboard flows over Admin for live events. Admin can violate invariants 
 | GET | `/api/state` | `api_state` | Same JSON as `auction_state` |
 | GET | `/api/auction/<id>/bids` | `api_auction_bids` | Full bid list for one auction |
 | GET | `/api/players/<id>/history` | `api_player_history` | Cross-season assignments |
+| GET | `/api/players/<id>/detail` | `api_player_detail` | Player + performance + history |
+| GET | `/players/<id>` | `player_detail` | Admin player detail page |
+| POST | `/players/import-performance` | `import_player_performance` | Import batting/bowling CSVs |
 | POST | `/settings/logo` | `upload_org_logo` | Org logo |
 | POST | `/settings/logo/clear` | `clear_org_logo` | Remove logo |
 | GET | `/categories` | `categories_page` | Category UI |
@@ -342,13 +377,14 @@ On connect, the server immediately sends `auction_state`.
   auction: null | {
     id, status, basePrice, currentBid, minIncrement,
     leadingTeam: { id, name, acronym } | null,
-    player: { id, name, rollNo, category, auctionTag, battingHand, bowlingHand, bowlingStyle, photoUrl },
+    player: { id, name, rollNo, category, auctionTag, battingHand, bowlingHand, bowlingStyle, photoUrl,
+              hasPerformance, performanceSummary: { seasonName, teamName, highlights: [{label,value}] } | null },
     bids: [{ id, teamId, teamAcronym, teamName, amount, at }],  // last 60, oldest first
     bidCount
   },
   teams: [{ id, name, acronym, budget, budgetUsed, remaining, isArchived, seasonId, photoUrl,
             captain: { id, name, rollNo } | null,
-            players: [{ id, name, rollNo, category, isCaptain, isSold, soldPrice, auctionTag, battingHand, bowlingHand, photoUrl }] }],
+            players: [{ id, name, rollNo, category, isCaptain, isSold, soldPrice, auctionTag, battingHand, bowlingHand, photoUrl, hasPerformance }] }],
   categories: [str],
   pools: { pending, unsold },
   eligiblePlayers: { pending: [{ id, name, rollNo, category }], unsold: [...] },
@@ -413,17 +449,21 @@ New columns: add the model field **and** an `ALTER TABLE` in `ensure_schema()` s
 
 ```
 auction_system/
-  app.py                 # Entire backend (models, HTTP, sockets, CSV, photos)
+  app.py                 # Entire backend (models, HTTP, sockets, CSV, photos, performance import)
   instance/auction.db    # Runtime DB (gitignored typically)
   templates/
     dashboard.html       # Main operator UI + Socket.IO client
-    display.html         # Big screen
+    display.html         # Big screen (+ player detail modal)
+    player_detail.html   # Admin player detail / past performance
     bids.html            # Bid logs
     categories.html      # Category admin
     archived_teams.html  # Historical teams
     admin_login.html     # Admin password gate
     auctioneer.html      # Legacy; /auctioneer redirects to dashboard
     teams.html, index.html  # Unused leftovers — do not assume they are routed
+scripts/
+  import_season2_leaderboards.py  # CLI import of batting/bowling CSVs
+  pdf_leaderboard_to_csv.py       # CricHeroes PDF → CSV
 ```
 
 Project-level `uploads/` is shared with the scoreboard.
@@ -434,12 +474,12 @@ Project-level `uploads/` is shared with the scoreboard.
 
 - `start_random_auction` is implemented but the live dashboard uses client-side Spin + `start_auction`.
 - `PHOTO_DOWNLOAD_MAX_MB` is mentioned in comments; download cap is hardcoded (~50 MB).
-- `/api/players/<id>/history` has no dashboard button yet.
 - Close-season form sends empty `new_season_name` (auto-named `Season N`).
 - Team update that **clears** a captain does not unassign that player from the team.
 - Refund / season close do not delete `Auction`/`Bid` rows; they reset live player fields.
 - Default `AUCTION_SECRET_KEY` and open admin when password is unset are **dev-only** hazards.
 - `auctioneer.html` is leftover; keep `dashboard.html` as the operator client.
+- Performance import matches by **name only** (leaderboard CSVs have no roll no); review unmatched names after import.
 
 ---
 

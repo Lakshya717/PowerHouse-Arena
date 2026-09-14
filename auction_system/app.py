@@ -1,4 +1,5 @@
 import os
+import json
 import pandas as pd
 import re
 import shutil
@@ -136,6 +137,9 @@ class Player(db.Model):
     auction_tag = db.Column(db.String(20), nullable=True, default='PENDING')
 
     photo_path = db.Column(db.String(255), nullable=True)  # e.g. photos/player.png
+
+    # Past-season batting/bowling leaderboard stats (JSON text; labels embedded for display).
+    performance_profile = db.Column(db.Text, nullable=True)
     
     # Foreign Key to link to Team
     team_id = db.Column(db.Integer, db.ForeignKey('team.id'), nullable=True)
@@ -337,6 +341,8 @@ def ensure_schema():
         if 'auction_tag' not in player_cols:
             conn.exec_driver_sql("ALTER TABLE player ADD COLUMN auction_tag VARCHAR(20) DEFAULT 'PENDING'")
             added_auction_tag = True
+        if 'performance_profile' not in player_cols:
+            conn.exec_driver_sql("ALTER TABLE player ADD COLUMN performance_profile TEXT")
 
         auction_cols = _cols('auction')
         if 'season_id' not in auction_cols:
@@ -375,6 +381,40 @@ def ensure_schema():
             pass
 
     _bootstrap_seasons()
+    _migrate_performance_season2_label_to_season1()
+
+
+def _migrate_performance_season2_label_to_season1():
+    """Leaderboard CSVs are Season 1 stats; fix profiles imported as Season 2."""
+    try:
+        players = Player.query.filter(Player.performance_profile.isnot(None)).all()
+        changed = False
+        for p in players:
+            data = _player_performance_payload(p.performance_profile)
+            if not data:
+                continue
+            seasons = data.get('seasons') or []
+            if not any(s.get('seasonName') == 'Season 2' for s in seasons):
+                continue
+            others = [s for s in seasons if s.get('seasonName') not in ('Season 1', 'Season 2')]
+            migrated = []
+            for s in seasons:
+                if s.get('seasonName') == 'Season 2':
+                    block = dict(s)
+                    block['seasonName'] = 'Season 1'
+                    migrated.append(block)
+            if not migrated:
+                continue
+            p.performance_profile = json.dumps(
+                {'schemaVersion': 1, 'seasons': others + migrated},
+                ensure_ascii=False,
+            )
+            changed = True
+        if changed:
+            db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print(f'[auction] performance season migrate warning: {e}')
 
 
 def _bootstrap_seasons():
@@ -1200,6 +1240,393 @@ def _photo_url(rel_path: str | None):
     return url_for('uploaded_file', filename=rel_path)
 
 
+# --- Performance profile (past-season batting/bowling leaderboards) ---
+
+_BATTING_FIELD_LABELS = {
+    'Rank': 'Rank',
+    'Mat': 'Matches',
+    'Inns': 'Innings',
+    'Runs': 'Runs',
+    'Balls': 'Balls',
+    'Highest': 'Highest',
+    'N/O': 'Not Outs',
+    'Avg': 'Average',
+    'SR': 'Strike Rate',
+    '4s': 'Fours',
+    '6s': 'Sixes',
+    '50s': 'Fifties',
+    '100s': 'Hundreds',
+}
+
+_BOWLING_FIELD_LABELS = {
+    'Rank': 'Rank',
+    'Mat': 'Matches',
+    'Inns': 'Innings',
+    'Overs': 'Overs',
+    'Runs': 'Runs',
+    'Wickets': 'Wickets',
+    'Highest': 'Best',
+    'Maidens': 'Maidens',
+    'Avg': 'Average',
+    'Econ': 'Economy',
+    'SR': 'Strike Rate',
+}
+
+_PERFORMANCE_SUMMARY_BAT = ('Runs', 'Average', 'Strike Rate', 'Highest')
+_PERFORMANCE_SUMMARY_BOWL = ('Wickets', 'Economy', 'Average', 'Best')
+
+
+def _normalize_player_name(s: str | None) -> str:
+    """Case/whitespace/punctuation-insensitive key for matching leaderboard names."""
+    if not s:
+        return ''
+    text = str(s).strip().lower()
+    text = re.sub(r'[^a-z0-9]+', ' ', text)
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _csv_cell(value) -> str:
+    if value is None:
+        return ''
+    try:
+        if pd.isna(value):
+            return ''
+    except Exception:
+        pass
+    text = str(value).strip()
+    if text.lower() == 'nan':
+        return ''
+    return text
+
+
+def _csv_row_to_fields(row: dict, column_map: dict[str, str]) -> list[dict]:
+    """Build display-ready {label, value} list from a CSV row dict."""
+    fields = []
+    for col, label in column_map.items():
+        if col not in row:
+            continue
+        val = _csv_cell(row.get(col))
+        if val == '':
+            continue
+        fields.append({'label': label, 'value': val})
+    return fields
+
+
+def _player_performance_payload(profile_raw) -> dict | None:
+    """Parse/validate performance_profile JSON; return None if empty/invalid."""
+    if not profile_raw:
+        return None
+    if isinstance(profile_raw, dict):
+        data = profile_raw
+    else:
+        try:
+            data = json.loads(profile_raw)
+        except Exception:
+            return None
+    if not isinstance(data, dict):
+        return None
+    seasons = data.get('seasons')
+    if not isinstance(seasons, list):
+        return None
+    cleaned = []
+    for s in seasons:
+        if not isinstance(s, dict):
+            continue
+        name = (s.get('seasonName') or '').strip()
+        if not name:
+            continue
+        entry = {
+            'seasonName': name,
+            'teamName': (s.get('teamName') or '').strip() or None,
+            'source': s.get('source') if isinstance(s.get('source'), dict) else {},
+        }
+        for key in ('batting', 'bowling'):
+            block = s.get(key)
+            if not isinstance(block, dict):
+                continue
+            fields = block.get('fields')
+            if not isinstance(fields, list) or not fields:
+                continue
+            entry[key] = {
+                'title': block.get('title') or key.title(),
+                'fields': [
+                    {'label': str(f.get('label') or ''), 'value': str(f.get('value') or '')}
+                    for f in fields
+                    if isinstance(f, dict) and (f.get('label') or f.get('value'))
+                ],
+            }
+        if 'batting' in entry or 'bowling' in entry:
+            cleaned.append(entry)
+    if not cleaned:
+        return None
+    return {
+        'schemaVersion': int(data.get('schemaVersion') or 1),
+        'seasons': cleaned,
+    }
+
+
+def _merge_performance_season(
+    player: 'Player',
+    season_name: str,
+    *,
+    batting_fields: list[dict] | None = None,
+    bowling_fields: list[dict] | None = None,
+    team_name: str | None = None,
+    source: dict | None = None,
+) -> None:
+    """Upsert one season block into player.performance_profile (leaves other seasons intact)."""
+    season_name = (season_name or '').strip()
+    if not season_name:
+        raise ValueError('season_name required')
+
+    existing = _player_performance_payload(getattr(player, 'performance_profile', None)) or {
+        'schemaVersion': 1,
+        'seasons': [],
+    }
+    seasons = list(existing.get('seasons') or [])
+    idx = next((i for i, s in enumerate(seasons) if s.get('seasonName') == season_name), None)
+    prev = seasons[idx] if idx is not None else {}
+
+    entry = {
+        'seasonName': season_name,
+        'teamName': (team_name or prev.get('teamName') or None),
+        'source': {**(prev.get('source') or {}), **(source or {})},
+    }
+    if batting_fields is not None:
+        if batting_fields:
+            entry['batting'] = {'title': 'Batting', 'fields': batting_fields}
+    elif prev.get('batting'):
+        entry['batting'] = prev['batting']
+
+    if bowling_fields is not None:
+        if bowling_fields:
+            entry['bowling'] = {'title': 'Bowling', 'fields': bowling_fields}
+    elif prev.get('bowling'):
+        entry['bowling'] = prev['bowling']
+
+    if idx is None:
+        seasons.append(entry)
+    else:
+        seasons[idx] = entry
+
+    player.performance_profile = json.dumps(
+        {'schemaVersion': 1, 'seasons': seasons},
+        ensure_ascii=False,
+    )
+
+
+def _field_value(fields: list[dict] | None, label: str) -> str | None:
+    if not fields:
+        return None
+    for f in fields:
+        if f.get('label') == label:
+            v = (f.get('value') or '').strip()
+            return v or None
+    return None
+
+
+def _performance_summary(profile: dict | None) -> dict | None:
+    """Compact highlight chips for live/admin auction UI (latest season)."""
+    if not profile or not profile.get('seasons'):
+        return None
+    latest = profile['seasons'][-1]
+    highlights: list[dict] = []
+    bat = (latest.get('batting') or {}).get('fields')
+    bowl = (latest.get('bowling') or {}).get('fields')
+    for label in _PERFORMANCE_SUMMARY_BAT:
+        v = _field_value(bat, label)
+        if v is not None:
+            highlights.append({'label': label, 'value': v})
+    for label in _PERFORMANCE_SUMMARY_BOWL:
+        v = _field_value(bowl, label)
+        if v is not None:
+            highlights.append({'label': label, 'value': v})
+    # Cap to ~6 chips
+    highlights = highlights[:6]
+    if not highlights:
+        return None
+    return {
+        'seasonName': latest.get('seasonName'),
+        'teamName': latest.get('teamName'),
+        'highlights': highlights,
+    }
+
+
+def _player_auction_history(player: 'Player') -> list[dict]:
+    assignments = (
+        SeasonAssignment.query
+        .filter_by(player_id=player.id)
+        .options(
+            joinedload(SeasonAssignment.season),
+            joinedload(SeasonAssignment.team),
+            joinedload(SeasonAssignment.auction),
+        )
+        .order_by(SeasonAssignment.season_id.desc())
+        .all()
+    )
+    return [
+        {
+            'seasonId': a.season_id,
+            'seasonName': a.season.name if a.season else None,
+            'seasonStatus': a.season.status if a.season else None,
+            'teamId': a.team_id,
+            'teamName': a.team.name if a.team else None,
+            'teamAcronym': a.team.acronym if a.team else None,
+            'soldPrice': int(a.sold_price or 0),
+            'isCaptain': bool(a.is_captain),
+            'auctionId': a.auction_id,
+            'auctionStatus': a.auction.status if a.auction else None,
+        }
+        for a in assignments
+    ]
+
+
+def _player_detail_dict(player: 'Player') -> dict:
+    performance = _player_performance_payload(getattr(player, 'performance_profile', None))
+    return {
+        'player': {
+            'id': player.id,
+            'name': player.name,
+            'rollNo': player.roll_no,
+            'category': player.category,
+            'mobileNo': player.mobile_no or '',
+            'battingHand': player.batting_hand or '',
+            'bowlingHand': player.bowling_hand or '',
+            'bowlingStyle': player.bowling_style or '',
+            'isCaptain': bool(getattr(player, 'is_captain', False)),
+            'isSold': bool(player.is_sold),
+            'soldPrice': int(player.sold_price or 0),
+            'auctionTag': (getattr(player, 'auction_tag', None) or 'PENDING'),
+            'photoUrl': _photo_url(player.photo_path),
+            'teamId': player.team_id,
+            'teamAcronym': player.team.acronym if player.team else None,
+            'teamName': player.team.name if player.team else None,
+        },
+        'performance': performance,
+        'performanceSummary': _performance_summary(performance),
+        'history': _player_auction_history(player),
+    }
+
+
+def import_leaderboard_stats(
+    batting_path: str | None,
+    bowling_path: str | None,
+    *,
+    season_name: str = 'Season 1',
+    batting_filename: str | None = None,
+    bowling_filename: str | None = None,
+) -> dict:
+    """Import batting/bowling leaderboard CSVs into Player.performance_profile by normalized name.
+
+    Returns a summary dict with matched / unmatched counts and name lists.
+    """
+    season_name = (season_name or '').strip() or 'Season 1'
+    batting_by_name: dict[str, dict] = {}
+    bowling_by_name: dict[str, dict] = {}
+
+    def _load(path: str | None) -> list[dict]:
+        if not path:
+            return []
+        df = pd.read_csv(path)
+        df.columns = [str(c).strip() for c in df.columns]
+        return df.to_dict(orient='records')
+
+    for row in _load(batting_path):
+        key = _normalize_player_name(row.get('Player Name'))
+        if key:
+            batting_by_name[key] = row
+    for row in _load(bowling_path):
+        key = _normalize_player_name(row.get('Player Name'))
+        if key:
+            bowling_by_name[key] = row
+
+    all_csv_keys = set(batting_by_name) | set(bowling_by_name)
+    players = Player.query.all()
+    players_by_key: dict[str, list[Player]] = {}
+    for p in players:
+        key = _normalize_player_name(p.name)
+        if key:
+            players_by_key.setdefault(key, []).append(p)
+
+    matched = 0
+    ambiguous: list[str] = []
+    unmatched_csv: list[str] = []
+    updated_player_ids: list[int] = []
+
+    for key in sorted(all_csv_keys):
+        bat_row = batting_by_name.get(key)
+        bowl_row = bowling_by_name.get(key)
+        display_name = _csv_cell((bat_row or bowl_row or {}).get('Player Name')) or key
+        matches = players_by_key.get(key) or []
+        if not matches:
+            unmatched_csv.append(display_name)
+            continue
+        if len(matches) > 1:
+            ambiguous.append(display_name)
+            # Still update the first match; report ambiguity.
+        player = matches[0]
+
+        batting_fields = (
+            _csv_row_to_fields(bat_row, _BATTING_FIELD_LABELS) if bat_row else None
+        )
+        bowling_fields = (
+            _csv_row_to_fields(bowl_row, _BOWLING_FIELD_LABELS) if bowl_row else None
+        )
+        team_name = _csv_cell(
+            (bat_row or {}).get('Team Name') or (bowl_row or {}).get('Team Name')
+        ) or None
+
+        # Fill empty handedness / style from CSV without overwriting admin edits.
+        if bat_row:
+            bat_hand_raw = _csv_cell(bat_row.get('Batting Hand'))
+            if bat_hand_raw and not (player.batting_hand or '').strip():
+                upper = bat_hand_raw.upper()
+                if 'L' in upper:
+                    player.batting_hand = 'Left'
+                elif 'R' in upper:
+                    player.batting_hand = 'Right'
+        if bowl_row:
+            style = _csv_cell(bowl_row.get('Bowling Style'))
+            if style and style != '-' and not (player.bowling_style or '').strip():
+                player.bowling_style = style
+
+        _merge_performance_season(
+            player,
+            season_name,
+            batting_fields=batting_fields,
+            bowling_fields=bowling_fields,
+            team_name=team_name,
+            source={
+                k: v
+                for k, v in {
+                    'battingFile': batting_filename or (os.path.basename(batting_path) if batting_path else None),
+                    'bowlingFile': bowling_filename or (os.path.basename(bowling_path) if bowling_path else None),
+                }.items()
+                if v
+            },
+        )
+        matched += 1
+        updated_player_ids.append(player.id)
+
+    matched_keys = {k for k in all_csv_keys if players_by_key.get(k)}
+    db_without = [
+        p.name
+        for p in players
+        if _normalize_player_name(p.name) and _normalize_player_name(p.name) not in matched_keys
+    ]
+
+    db.session.commit()
+    return {
+        'seasonName': season_name,
+        'matched': matched,
+        'unmatchedCsv': unmatched_csv,
+        'ambiguous': ambiguous,
+        'dbWithoutStats': sorted(db_without),
+        'updatedPlayerIds': updated_player_ids,
+        'csvNames': len(all_csv_keys),
+    }
+
+
 def _teams_payload():
     # Live bidding / big screen: active-season, non-archived teams only.
     q = Team.query.filter((Team.is_archived.is_(False)) | (Team.is_archived.is_(None)))
@@ -1243,6 +1670,7 @@ def _teams_payload():
                     'battingHand': p.batting_hand or '',
                     'bowlingHand': p.bowling_hand or '',
                     'photoUrl': _photo_url(p.photo_path),
+                    'hasPerformance': bool((getattr(p, 'performance_profile', None) or '').strip()),
                 } for p in roster
             ],
         })
@@ -1308,6 +1736,7 @@ def _auction_payload(auction: Auction | None):
         .all()
     )
     bids.reverse()
+    player_perf = _player_performance_payload(getattr(player, 'performance_profile', None))
     return {
         'hasActiveAuction': True,
         'auction': {
@@ -1331,6 +1760,8 @@ def _auction_payload(auction: Auction | None):
                 'bowlingHand': player.bowling_hand or '',
                 'bowlingStyle': player.bowling_style,
                 'photoUrl': _photo_url(player.photo_path),
+                'hasPerformance': bool(player_perf),
+                'performanceSummary': _performance_summary(player_perf),
             },
             'bids': [
                 {
@@ -1677,17 +2108,6 @@ def close_season():
 @app.route('/api/players/<int:player_id>/history')
 def api_player_history(player_id: int):
     player = Player.query.get_or_404(player_id)
-    assignments = (
-        SeasonAssignment.query
-        .filter_by(player_id=player.id)
-        .options(
-            joinedload(SeasonAssignment.season),
-            joinedload(SeasonAssignment.team),
-            joinedload(SeasonAssignment.auction),
-        )
-        .order_by(SeasonAssignment.season_id.desc())
-        .all()
-    )
     return jsonify({
         'player': {
             'id': player.id,
@@ -1695,22 +2115,90 @@ def api_player_history(player_id: int):
             'rollNo': player.roll_no,
             'category': player.category,
         },
-        'history': [
-            {
-                'seasonId': a.season_id,
-                'seasonName': a.season.name if a.season else None,
-                'seasonStatus': a.season.status if a.season else None,
-                'teamId': a.team_id,
-                'teamName': a.team.name if a.team else None,
-                'teamAcronym': a.team.acronym if a.team else None,
-                'soldPrice': int(a.sold_price or 0),
-                'isCaptain': bool(a.is_captain),
-                'auctionId': a.auction_id,
-                'auctionStatus': a.auction.status if a.auction else None,
-            }
-            for a in assignments
-        ],
+        'history': _player_auction_history(player),
     })
+
+
+@app.route('/api/players/<int:player_id>/detail')
+def api_player_detail(player_id: int):
+    player = Player.query.get_or_404(player_id)
+    return jsonify(_player_detail_dict(player))
+
+
+@app.route('/players/<int:player_id>')
+def player_detail(player_id: int):
+    player = Player.query.get_or_404(player_id)
+    detail = _player_detail_dict(player)
+    settings = _get_site_settings()
+    return render_template(
+        'player_detail.html',
+        player=player,
+        detail=detail,
+        org_logo_url=_photo_url(settings.org_logo_path),
+        active_season=_get_active_season(),
+    )
+
+
+@app.route('/players/import-performance', methods=['POST'])
+def import_player_performance():
+    season_name = (request.form.get('season_name') or 'Season 1').strip() or 'Season 1'
+    batting = request.files.get('batting')
+    bowling = request.files.get('bowling')
+
+    if (not batting or not getattr(batting, 'filename', '')) and (
+        not bowling or not getattr(bowling, 'filename', '')
+    ):
+        flash('Upload at least one batting or bowling leaderboard CSV')
+        return redirect(url_for('index', tab='players'))
+
+    batting_path = None
+    bowling_path = None
+    batting_name = None
+    bowling_name = None
+
+    try:
+        if batting and getattr(batting, 'filename', ''):
+            batting_name = secure_filename(batting.filename) or 'batting.csv'
+            batting_path = os.path.join(app.config['UPLOAD_FOLDER'], f'perf_bat_{batting_name}')
+            batting.save(batting_path)
+        if bowling and getattr(bowling, 'filename', ''):
+            bowling_name = secure_filename(bowling.filename) or 'bowling.csv'
+            bowling_path = os.path.join(app.config['UPLOAD_FOLDER'], f'perf_bowl_{bowling_name}')
+            bowling.save(bowling_path)
+
+        summary = import_leaderboard_stats(
+            batting_path,
+            bowling_path,
+            season_name=season_name,
+            batting_filename=batting_name,
+            bowling_filename=bowling_name,
+        )
+        unmatched = summary.get('unmatchedCsv') or []
+        ambiguous = summary.get('ambiguous') or []
+        msg = (
+            f"Imported {summary['matched']}/{summary['csvNames']} players into "
+            f"{summary['seasonName']} performance profiles"
+        )
+        if unmatched:
+            preview = ', '.join(unmatched[:8])
+            more = f' (+{len(unmatched) - 8} more)' if len(unmatched) > 8 else ''
+            msg += f'. Unmatched CSV: {preview}{more}'
+        if ambiguous:
+            msg += f'. Ambiguous names: {", ".join(ambiguous[:5])}'
+        flash(msg)
+        socketio.emit('auction_state', _auction_payload(_get_active_auction()))
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Performance import failed: {e}')
+    finally:
+        for path in (batting_path, bowling_path):
+            if path:
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
+
+    return redirect(url_for('index', tab='players'))
 
 
 @app.route('/teams/add', methods=['POST'])

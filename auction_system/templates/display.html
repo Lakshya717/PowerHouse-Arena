@@ -8,14 +8,19 @@
         html, body { height: 100%; }
         body { margin: 0; font-family: system-ui, sans-serif; background: #0b1020; color: #fff; overflow: hidden; }
 
-        /* 2 columns: left scrolls, right stays fixed for photo */
+        /* 2 columns: left scrolls, right stays fixed for photo + stats */
         .wrap { height: 100vh; display: grid; grid-template-columns: 1fr 420px; gap: 24px; padding: 32px; box-sizing: border-box; }
         .leftCol { min-width: 0; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
-        .rightCol { position: sticky; top: 0; height: calc(100vh - 64px); align-self: start; display: flex; flex-direction: column; gap: 12px; }
+        .rightCol {
+            position: sticky; top: 0; height: calc(100vh - 64px); align-self: start;
+            display: flex; flex-direction: column; gap: 12px;
+            overflow-y: auto; overflow-x: hidden; padding-right: 4px;
+        }
 
         /* Photo collapse */
         body.photoCollapsed .wrap { grid-template-columns: 1fr 54px; }
         body.photoCollapsed .playerPhotoHero { display: none !important; }
+        body.photoCollapsed .photoStats { display: none !important; }
 
         .photoBar { display: flex; justify-content: flex-end; }
         .photoToggleBtn {
@@ -42,7 +47,47 @@
         .panel { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; }
         .card { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 18px; padding: 26px; }
 
-        .playerPhotoHero { width: 100%; height: 100%; border-radius: 26px; object-fit: contain; object-position: center; background: rgba(0,0,0,0.35); border: 2px solid rgba(255,255,255,0.14); box-shadow: 0 18px 60px rgba(0,0,0,0.35); display: none; }
+        .playerPhotoHero {
+            width: 100%; height: calc(100vh - 64px - 56px); flex: 0 0 auto;
+            border-radius: 26px; object-fit: contain; object-position: center;
+            background: rgba(0,0,0,0.35); border: 2px solid rgba(255,255,255,0.14);
+            box-shadow: 0 18px 60px rgba(0,0,0,0.35); display: none;
+        }
+
+        .photoStats {
+            display: none;
+            flex: 0 0 auto;
+        }
+        .photoStats.visible { display: block; }
+        .photoStatsSeason {
+            color: #b7c0ff; font-size: 14px; margin-bottom: 10px;
+        }
+        .photoStatsBlock { margin-bottom: 14px; }
+        .photoStatsBlock:last-child { margin-bottom: 0; }
+        .photoStatsTitle {
+            font-size: 13px; text-transform: uppercase; letter-spacing: 1px;
+            color: #aeb6ff; margin-bottom: 6px; font-weight: 800;
+        }
+        .photoStatsTable {
+            width: 100%; border-collapse: collapse;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 14px; overflow: hidden;
+        }
+        .photoStatsTable th, .photoStatsTable td {
+            text-align: left; padding: 8px 12px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            font-size: 15px;
+        }
+        .photoStatsTable tr:last-child th,
+        .photoStatsTable tr:last-child td { border-bottom: none; }
+        .photoStatsTable th {
+            width: 48%; color: #aeb6ff; font-weight: 700;
+            font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px;
+            background: rgba(255,255,255,0.03);
+        }
+        .photoStatsTable td { font-weight: 800; }
+        .photoStatsEmpty { color: #b7c0ff; font-size: 14px; }
 
         .playerName { font-size: 56px; font-weight: 900; line-height: 1.05; }
         .meta { margin-top: 10px; font-size: 22px; color: #d5dbff; }
@@ -85,6 +130,70 @@
         .badgeWarn { background: rgba(255,193,7,0.18); border: 1px solid rgba(255,193,7,0.45); }
         .badgeDark { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.16); }
 
+        .playerName.clickable { cursor: pointer; }
+        .playerName.clickable:hover { text-decoration: underline; text-underline-offset: 6px; }
+        .teamRow.clickable { cursor: pointer; }
+        .teamRow.clickable:hover { background: rgba(255,255,255,0.06); border-radius: 10px; }
+
+        /* Full-screen player detail modal */
+        .detailModal {
+            position: fixed; inset: 0; z-index: 10000;
+            display: none; align-items: center; justify-content: center;
+            background: rgba(0,0,0,0.72); padding: 28px; box-sizing: border-box;
+        }
+        .detailModal.open { display: flex; }
+        .detailPanel {
+            width: min(1100px, 100%);
+            max-height: calc(100vh - 56px);
+            overflow: auto;
+            background: #0f1530;
+            border: 1px solid rgba(255,255,255,0.16);
+            border-radius: 22px;
+            padding: 28px;
+            box-shadow: 0 24px 80px rgba(0,0,0,0.55);
+        }
+        .detailHeader { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+        .detailClose {
+            width: 44px; height: 44px; border-radius: 14px; flex-shrink: 0;
+            background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+            color: #fff; font-size: 22px; font-weight: 900; cursor: pointer;
+        }
+        .detailIdentity { display: grid; grid-template-columns: 140px 1fr; gap: 18px; margin-top: 8px; }
+        .detailPhoto {
+            width: 140px; height: 168px; border-radius: 16px; object-fit: cover;
+            background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
+        }
+        .detailTitle { font-size: 36px; font-weight: 1000; line-height: 1.1; }
+        .detailMeta { margin-top: 8px; color: #d5dbff; font-size: 16px; line-height: 1.4; }
+        .detailSection { margin-top: 26px; }
+        .detailSectionTitle { font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: #aeb6ff; }
+        .statGrid {
+            margin-top: 10px;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+            gap: 10px;
+        }
+        .statCell {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.10);
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+        .statCell .lbl { font-size: 11px; text-transform: uppercase; color: #aeb6ff; letter-spacing: 0.4px; }
+        .statCell .val { font-size: 22px; font-weight: 900; margin-top: 2px; }
+        .detailCols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 10px; }
+        @media (max-width: 800px) {
+            .detailIdentity { grid-template-columns: 1fr; }
+            .detailCols { grid-template-columns: 1fr; }
+        }
+        .histTable { margin-top: 10px; width: 100%; border-collapse: collapse; }
+        .histTable th, .histTable td {
+            text-align: left; padding: 10px 8px;
+            border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 16px;
+        }
+        .histTable th { color: #aeb6ff; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
+        .detailLoading, .detailEmpty { margin-top: 20px; color: #b7c0ff; font-size: 18px; }
+
         .history { margin-top: 24px; }
         .historyList { margin-top: 10px; max-height: 260px; overflow: hidden; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12); }
         .historyItem { display:flex; justify-content:space-between; padding: 12px 14px; background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 20px; }
@@ -106,6 +215,9 @@
         .leftCol::-webkit-scrollbar { width: 10px; }
         .leftCol::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
         .leftCol::-webkit-scrollbar-track { background: rgba(255,255,255,0.06); border-radius: 999px; }
+        .rightCol::-webkit-scrollbar { width: 8px; }
+        .rightCol::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
+        .rightCol::-webkit-scrollbar-track { background: rgba(255,255,255,0.06); border-radius: 999px; }
     </style>
 </head>
 <body>
@@ -170,11 +282,15 @@
                 >⟩</button>
             </div>
             <img id="playerPhoto" class="playerPhotoHero" alt="Player photo" />
+            <div class="photoStats" id="photoStats" aria-live="polite"></div>
         </div>
     </div>
 
     <div class="toast" id="toast"></div>
     <div class="playerPopup" id="playerPopup" aria-hidden="true"></div>
+    <div class="detailModal" id="detailModal" aria-hidden="true" role="dialog" aria-modal="true">
+        <div class="detailPanel" id="detailPanel"></div>
+    </div>
 
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
     <script>
@@ -182,6 +298,10 @@
         const statusEl = document.getElementById('status');
 
         const playerPopup = document.getElementById('playerPopup');
+        const detailModal = document.getElementById('detailModal');
+        const detailPanel = document.getElementById('detailPanel');
+        const detailCache = new Map();
+        let activeAuctionPlayerId = null;
 
         function _escapeHtml(s) {
             return String(s ?? '')
@@ -195,7 +315,6 @@
         function _playerStatusLabel(p) {
             if (p?.isCaptain) return 'CAPTAIN';
             if (p?.isSold) return `SOLD ${p?.soldPrice ?? ''}`.trim();
-            // In team roster payload, unsold/pending doesn't matter; show IN.
             return 'IN TEAM';
         }
 
@@ -217,35 +336,29 @@
             const rect = playerPopup.getBoundingClientRect();
             const vw = window.innerWidth;
             const vh = window.innerHeight;
-
-            // Prefer right/below cursor.
             let x = clientX + 16;
             let y = clientY + 16;
-
             if (x + rect.width + pad > vw) x = clientX - rect.width - 16;
             if (y + rect.height + pad > vh) y = clientY - rect.height - 16;
-
             x = Math.max(pad, Math.min(x, vw - rect.width - pad));
             y = Math.max(pad, Math.min(y, vh - rect.height - pad));
-
             playerPopup.style.left = `${x}px`;
             playerPopup.style.top = `${y}px`;
         }
 
         function showPlayerPopup(p, clientX, clientY) {
             if (!playerPopup || !p) return;
-
             const photoHtml = p.photoUrl
                 ? `<img class="playerPopupImg" alt="${_escapeHtml(p.name)} photo" src="${_escapeHtml(p.photoUrl)}" />`
                 : `<div class="playerPopupImg" aria-hidden="true"></div>`;
-
             const bowl = (p.bowlingHand || '') + (p.bowlingStyle ? ` (${p.bowlingStyle})` : '');
             const bowlText = bowl.trim() ? bowl.trim() : '—';
             const batText = (p.battingHand || '').trim() || '—';
-
             const statusLabel = _playerStatusLabel(p);
             const statusCls = _playerStatusBadgeClass(p);
-
+            const statsHint = p.hasPerformance
+                ? `<div class="muted" style="margin-top:8px;font-size:12px;">Click for full stats</div>`
+                : '';
             playerPopup.innerHTML = `
                 <div class="playerPopupRow">
                     <div>${photoHtml}</div>
@@ -259,13 +372,212 @@
                         <div class="playerPopupBadges">
                             <span class="badgePill ${statusCls}">${_escapeHtml(statusLabel)}</span>
                         </div>
+                        ${statsHint}
                     </div>
                 </div>
             `;
-
             playerPopup.style.display = 'block';
             playerPopup.setAttribute('aria-hidden', 'false');
             _positionPlayerPopup(clientX, clientY);
+        }
+
+        function renderStatGrid(fields) {
+            if (!fields || !fields.length) return '';
+            return `<div class="statGrid">${fields.map((f) => `
+                <div class="statCell">
+                    <div class="lbl">${_escapeHtml(f.label)}</div>
+                    <div class="val">${_escapeHtml(f.value)}</div>
+                </div>
+            `).join('')}</div>`;
+        }
+
+        function renderPerformanceSections(performance) {
+            if (!performance || !performance.seasons || !performance.seasons.length) {
+                return `<div class="detailEmpty">No past performance on record.</div>`;
+            }
+            return performance.seasons.map((season) => {
+                const bat = season.batting
+                    ? `<div><div class="detailSectionTitle">${_escapeHtml(season.batting.title || 'Batting')}</div>${renderStatGrid(season.batting.fields)}</div>`
+                    : '';
+                const bowl = season.bowling
+                    ? `<div><div class="detailSectionTitle">${_escapeHtml(season.bowling.title || 'Bowling')}</div>${renderStatGrid(season.bowling.fields)}</div>`
+                    : '';
+                return `
+                    <div class="detailSection">
+                        <div class="detailSectionTitle">${_escapeHtml(season.seasonName || 'Season')}${season.teamName ? ` · ${_escapeHtml(season.teamName)}` : ''}</div>
+                        <div class="detailCols">${bat}${bowl}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderAuctionHistory(history) {
+            if (!history || !history.length) {
+                return `<div class="detailEmpty">No auction history yet.</div>`;
+            }
+            const rows = history.map((h) => `
+                <tr>
+                    <td>${_escapeHtml(h.seasonName || '—')}</td>
+                    <td>${h.teamAcronym ? `${_escapeHtml(h.teamName)} (${_escapeHtml(h.teamAcronym)})` : '—'}</td>
+                    <td>${_escapeHtml(h.soldPrice ?? 0)}</td>
+                    <td>${h.isCaptain ? 'Captain' : 'Sold'}</td>
+                </tr>
+            `).join('');
+            return `
+                <table class="histTable">
+                    <thead><tr><th>Season</th><th>Team</th><th>Price</th><th>Role</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            `;
+        }
+
+        function renderDetailBody(detail) {
+            const p = detail.player || {};
+            const photoHtml = p.photoUrl
+                ? `<img class="detailPhoto" src="${_escapeHtml(p.photoUrl)}" alt="${_escapeHtml(p.name)}">`
+                : `<div class="detailPhoto" aria-hidden="true"></div>`;
+            const bowl = ((p.bowlingHand || '') + (p.bowlingStyle ? ` (${p.bowlingStyle})` : '')).trim() || '—';
+            return `
+                <div class="detailHeader">
+                    <div>
+                        <div class="label">Player detail</div>
+                        <div class="detailIdentity">
+                            ${photoHtml}
+                            <div>
+                                <div class="detailTitle">${_escapeHtml(p.name || '')}</div>
+                                <div class="detailMeta">
+                                    <div>${_escapeHtml(p.rollNo || '')} · ${_escapeHtml(p.category || '—')}</div>
+                                    <div>Bat: ${_escapeHtml(p.battingHand || '—')} · Bowl: ${_escapeHtml(bowl)}</div>
+                                    <div>Team: ${_escapeHtml(p.teamAcronym ? `${p.teamName} (${p.teamAcronym})` : '—')}</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" class="detailClose" id="detailCloseBtn" aria-label="Close">×</button>
+                </div>
+                <div class="detailSection">
+                    <div class="detailSectionTitle">Past performance</div>
+                    ${renderPerformanceSections(detail.performance)}
+                </div>
+                <div class="detailSection">
+                    <div class="detailSectionTitle">Auction history</div>
+                    ${renderAuctionHistory(detail.history)}
+                </div>
+            `;
+        }
+
+        function closePlayerDetail() {
+            if (!detailModal) return;
+            detailModal.classList.remove('open');
+            detailModal.setAttribute('aria-hidden', 'true');
+        }
+
+        async function openPlayerDetail(playerId) {
+            if (!playerId || !detailModal || !detailPanel) return;
+            hidePlayerPopup();
+            detailModal.classList.add('open');
+            detailModal.setAttribute('aria-hidden', 'false');
+            detailPanel.innerHTML = `<div class="detailLoading">Loading player…</div>`;
+
+            try {
+                let detail = detailCache.get(playerId);
+                if (!detail) {
+                    const res = await fetch(`/api/players/${playerId}/detail`);
+                    if (!res.ok) throw new Error('Failed to load');
+                    detail = await res.json();
+                    detailCache.set(playerId, detail);
+                }
+                detailPanel.innerHTML = renderDetailBody(detail);
+                const closeBtn = document.getElementById('detailCloseBtn');
+                if (closeBtn) closeBtn.addEventListener('click', closePlayerDetail);
+            } catch (err) {
+                detailPanel.innerHTML = `
+                    <div class="detailHeader">
+                        <div class="detailEmpty">Could not load player details.</div>
+                        <button type="button" class="detailClose" id="detailCloseBtn" aria-label="Close">×</button>
+                    </div>
+                `;
+                const closeBtn = document.getElementById('detailCloseBtn');
+                if (closeBtn) closeBtn.addEventListener('click', closePlayerDetail);
+            }
+        }
+
+        if (detailModal) {
+            detailModal.addEventListener('click', (e) => {
+                if (e.target === detailModal) closePlayerDetail();
+            });
+        }
+
+        function renderFieldsTable(title, fields) {
+            if (!fields || !fields.length) return '';
+            const rows = fields.map((f) => `
+                <tr>
+                    <th scope="row">${_escapeHtml(f.label)}</th>
+                    <td>${_escapeHtml(f.value)}</td>
+                </tr>
+            `).join('');
+            return `
+                <div class="photoStatsBlock">
+                    <div class="photoStatsTitle">${_escapeHtml(title)}</div>
+                    <table class="photoStatsTable">${rows}</table>
+                </div>
+            `;
+        }
+
+        function clearPhotoStats() {
+            const el = document.getElementById('photoStats');
+            if (!el) return;
+            el.innerHTML = '';
+            el.classList.remove('visible');
+        }
+
+        function renderPhotoStatsFromPerformance(performance) {
+            const el = document.getElementById('photoStats');
+            if (!el) return;
+            if (!performance || !performance.seasons || !performance.seasons.length) {
+                clearPhotoStats();
+                return;
+            }
+            // Latest season block (past-season stats for auction display)
+            const season = performance.seasons[performance.seasons.length - 1];
+            const bat = renderFieldsTable(
+                season.batting?.title || 'Batting',
+                season.batting?.fields
+            );
+            const bowl = renderFieldsTable(
+                season.bowling?.title || 'Bowling',
+                season.bowling?.fields
+            );
+            if (!bat && !bowl) {
+                clearPhotoStats();
+                return;
+            }
+            const seasonLine = season.seasonName
+                ? `<div class="photoStatsSeason">${_escapeHtml(season.seasonName)}${season.teamName ? ` · ${_escapeHtml(season.teamName)}` : ''}</div>`
+                : '';
+            el.innerHTML = seasonLine + bat + bowl;
+            el.classList.add('visible');
+        }
+
+        async function loadPhotoStatsForPlayer(playerId) {
+            if (!playerId) {
+                clearPhotoStats();
+                return;
+            }
+            try {
+                let detail = detailCache.get(playerId);
+                if (!detail) {
+                    const res = await fetch(`/api/players/${playerId}/detail`);
+                    if (!res.ok) throw new Error('Failed to load');
+                    detail = await res.json();
+                    detailCache.set(playerId, detail);
+                }
+                // Ignore stale responses if auction player changed mid-fetch
+                if (activeAuctionPlayerId !== playerId) return;
+                renderPhotoStatsFromPerformance(detail.performance);
+            } catch (err) {
+                if (activeAuctionPlayerId === playerId) clearPhotoStats();
+            }
         }
 
         function isTypingTarget(el) {
@@ -295,6 +607,13 @@
             document.addEventListener('keydown', (e) => {
                 if (e.defaultPrevented) return;
                 if (isTypingTarget(document.activeElement)) return;
+                if (e.key === 'Escape') {
+                    if (detailModal && detailModal.classList.contains('open')) {
+                        e.preventDefault();
+                        closePlayerDetail();
+                        return;
+                    }
+                }
                 if ((e.key || '').toLowerCase() === 'p') {
                     e.preventDefault();
                     togglePhotoCollapsed();
@@ -311,31 +630,43 @@
         }
 
         function applyState(payload) {
+            const playerNameEl = document.getElementById('player');
             if (!payload || !payload.hasActiveAuction) {
-                document.getElementById('player').textContent = 'No active auction';
+                playerNameEl.textContent = 'No active auction';
+                playerNameEl.classList.remove('clickable');
+                playerNameEl.onclick = null;
+                activeAuctionPlayerId = null;
                 document.getElementById('meta').textContent = '—';
+                clearPhotoStats();
                 const img = document.getElementById('playerPhoto');
                 img.removeAttribute('src');
                 img.style.display = 'none';
+                img.onclick = null;
                 document.getElementById('team').textContent = '—';
                 document.getElementById('bid').textContent = '0';
                 document.getElementById('minInc').textContent = '-';
                 document.getElementById('hist').innerHTML = '';
-                // still render teams list even without an active auction
             }
 
             if (payload && payload.hasActiveAuction) {
                 const a = payload.auction;
-                document.getElementById('player').textContent = a.player.name;
+                activeAuctionPlayerId = a.player.id;
+                playerNameEl.textContent = a.player.name;
+                playerNameEl.classList.add('clickable');
+                playerNameEl.onclick = () => openPlayerDetail(a.player.id);
                 document.getElementById('meta').textContent = `${a.player.rollNo} • ${a.player.category} • Bat: ${a.player.battingHand} • Bowl: ${a.player.bowlingHand}${a.player.bowlingStyle ? ' ('+a.player.bowlingStyle+')' : ''}`;
+                loadPhotoStatsForPlayer(a.player.id);
 
                 const img = document.getElementById('playerPhoto');
                 if (a.player.photoUrl) {
                     img.src = a.player.photoUrl;
                     img.style.display = 'block';
+                    img.style.cursor = 'pointer';
+                    img.onclick = () => openPlayerDetail(a.player.id);
                 } else {
                     img.removeAttribute('src');
                     img.style.display = 'none';
+                    img.onclick = null;
                 }
 
                 document.getElementById('team').textContent = a.leadingTeam ? `${a.leadingTeam.name} (${a.leadingTeam.acronym})` : '—';
@@ -346,7 +677,7 @@
                 const box = document.getElementById('histBox');
                 hist.innerHTML = '';
 
-                const bids = (a.bids || []).slice().sort((x, y) => (y.id || 0) - (x.id || 0)); // newest first
+                const bids = (a.bids || []).slice().sort((x, y) => (y.id || 0) - (x.id || 0));
                 bids.forEach((b) => {
                     const row = document.createElement('div');
                     row.className = 'historyItem';
@@ -379,9 +710,10 @@
                 } else {
                     roster.forEach((p) => {
                         const row = document.createElement('div');
-                        row.className = 'teamRow';
+                        row.className = 'teamRow clickable';
                         const tag = p.isCaptain ? 'C' : (p.isSold ? p.soldPrice : 'IN');
-                        row.innerHTML = `<div><strong>${p.name}</strong><div class="muted" style="font-size:14px;">${p.rollNo}</div></div><div class="pill">${tag}</div>`;
+                        const statsDot = p.hasPerformance ? ' · stats' : '';
+                        row.innerHTML = `<div><strong>${p.name}</strong><div class="muted" style="font-size:14px;">${p.rollNo}${statsDot}</div></div><div class="pill">${tag}</div>`;
 
                         row.addEventListener('mouseenter', (e) => {
                             showPlayerPopup(p, e.clientX, e.clientY);
@@ -392,6 +724,9 @@
                         row.addEventListener('mouseleave', () => {
                             hidePlayerPopup();
                         });
+                        row.addEventListener('click', () => {
+                            openPlayerDetail(p.id);
+                        });
 
                         list.appendChild(row);
                     });
@@ -400,7 +735,6 @@
                 teamsGrid.appendChild(card);
             });
 
-            // If the roster is re-rendered while popup is open, close it.
             hidePlayerPopup();
         }
 

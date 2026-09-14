@@ -31,6 +31,17 @@
             z-index: 1;
         }
         .bid-btn .bid-action-label { font-size: 0.85rem; opacity: 0.85; }
+        .perf-chip {
+            display: inline-flex;
+            flex-direction: column;
+            padding: 4px 10px;
+            border-radius: 8px;
+            background: #f1f3f5;
+            border: 1px solid #dee2e6;
+            min-width: 64px;
+        }
+        .perf-chip .lbl { font-size: 0.65rem; text-transform: uppercase; color: #6c757d; letter-spacing: 0.03em; }
+        .perf-chip .val { font-weight: 700; font-size: 0.95rem; }
     </style>
 </head>
 <body class="bg-light">
@@ -135,6 +146,29 @@
                                 <button class="btn btn-outline-warning" type="submit">Exclude missing</button>
                             </form>
                             <div class="text-muted small mt-2">Keeps players in the DB; marks them OUT of {{ active_season.name if active_season else 'the active season' }} only.</div>
+                        </div>
+                    </div>
+                    <div class="card mt-3">
+                        <div class="card-body">
+                            <h5 class="card-title">Import performance (batting / bowling)</h5>
+                            <form action="/players/import-performance" method="post" enctype="multipart/form-data" class="row g-2">
+                                <div class="col-md-6">
+                                    <label class="form-label">Batting CSV</label>
+                                    <input type="file" class="form-control" name="batting" accept=".csv">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Bowling CSV</label>
+                                    <input type="file" class="form-control" name="bowling" accept=".csv">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Season label</label>
+                                    <input class="form-control" name="season_name" value="Season 1" required>
+                                </div>
+                                <div class="col-md-6 d-flex align-items-end">
+                                    <button class="btn btn-outline-primary" type="submit">Import stats</button>
+                                </div>
+                            </form>
+                            <div class="text-muted small mt-2">Matches by normalized player name. Re-import upserts that season block.</div>
                         </div>
                     </div>
                 </div>
@@ -293,6 +327,7 @@
                                                 {% endif %}
                                             </td>
                                             <td class="text-nowrap">
+                                                <a class="btn btn-sm btn-outline-primary" href="/players/{{ p.id }}">View</a>
                                                 <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editPlayer{{ p.id }}">Edit</button>
                                                 {% if is_excluded %}
                                                     <form action="/players/{{ p.id }}/include" method="post" class="d-inline">
@@ -652,6 +687,7 @@
                             <h5 class="card-title">Live Auction</h5>
                             <div class="text-muted">Player</div>
                             <div class="fs-5 fw-bold" id="curPlayer">No active auction</div>
+                            <div id="curPlayerStats" class="d-flex flex-wrap gap-2 mt-2" style="display:none !important;"></div>
                             <div class="text-muted mt-2">Leading Team</div>
                             <div class="fs-5 fw-bold" id="curTeam">—</div>
                             <div class="text-muted mt-2">Current Bid</div>
@@ -993,11 +1029,33 @@
             document.getElementById('curPlayer').textContent = 'No active auction';
             document.getElementById('curTeam').textContent = '—';
             document.getElementById('curBid').textContent = '0';
+            const statsEl = document.getElementById('curPlayerStats');
+            if (statsEl) {
+                statsEl.innerHTML = '';
+                statsEl.style.setProperty('display', 'none', 'important');
+            }
             applyHistory([]);
             return;
         }
         const a = payload.auction;
         document.getElementById('curPlayer').textContent = `${a.player.name} (${a.player.rollNo}) — ${a.player.category}`;
+        const statsEl = document.getElementById('curPlayerStats');
+        if (statsEl) {
+            const summary = a.player.performanceSummary;
+            if (summary && summary.highlights && summary.highlights.length) {
+                const seasonHint = summary.seasonName
+                    ? `<span class="text-muted small me-1">${summary.seasonName}:</span>`
+                    : '';
+                statsEl.innerHTML = seasonHint + summary.highlights.map((h) =>
+                    `<span class="perf-chip"><span class="lbl">${h.label}</span><span class="val">${h.value}</span></span>`
+                ).join('');
+                statsEl.style.removeProperty('display');
+                statsEl.classList.add('d-flex');
+            } else {
+                statsEl.innerHTML = '';
+                statsEl.style.setProperty('display', 'none', 'important');
+            }
+        }
         document.getElementById('curTeam').textContent = a.leadingTeam ? `${a.leadingTeam.name} (${a.leadingTeam.acronym})` : '—';
         document.getElementById('curBid').textContent = a.currentBid;
 
