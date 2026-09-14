@@ -126,6 +126,17 @@
                             <div class="text-muted small mt-2">Tip: CSV upload won’t overwrite existing roll numbers.</div>
                         </div>
                     </div>
+                    <div class="card mt-3">
+                        <div class="card-body">
+                            <h5 class="card-title">Mark absent from roster CSV</h5>
+                            <form action="/players/exclude-missing-from-csv" method="post" enctype="multipart/form-data" class="d-flex gap-2 align-items-center flex-wrap"
+                                  onsubmit="return confirm('Exclude every registered player whose roll number is NOT in this CSV from the active season auction pipeline?\n\nPlayer history is preserved. Sold/captain/assigned players are skipped.');">
+                                <input type="file" class="form-control" name="file" accept=".csv" required>
+                                <button class="btn btn-outline-warning" type="submit">Exclude missing</button>
+                            </form>
+                            <div class="text-muted small mt-2">Keeps players in the DB; marks them OUT of {{ active_season.name if active_season else 'the active season' }} only.</div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="col-lg-6">
@@ -204,6 +215,14 @@
                                         <option value="" selected>All</option>
                                     </select>
                                 </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">Season pipeline</label>
+                                    <select class="form-select" id="playerPipelineFilter">
+                                        <option value="" selected>All</option>
+                                        <option value="in">In pipeline</option>
+                                        <option value="out">Out this season</option>
+                                    </select>
+                                </div>
                             </div>
                             <div class="table-responsive mt-3">
                                 <table class="table table-sm table-striped align-middle">
@@ -222,7 +241,8 @@
                                     </thead>
                                     <tbody>
                                         {% for p in players %}
-                                        <tr data-category="{{ p.category|e }}">
+                                        {% set is_excluded = p.id in excluded_player_ids %}
+                                        <tr data-category="{{ p.category|e }}" data-pipeline="{% if is_excluded %}out{% else %}in{% endif %}">
                                             <td style="width:70px;">
                                                 {% if p.photo_path %}
                                                     <img src="{{ url_for('uploaded_file', filename=p.photo_path) }}" class="rounded" style="width:48px;height:48px;object-fit:cover;">
@@ -253,7 +273,9 @@
                                                 {% endif %}
                                             </td>
                                             <td>
-                                                {% if p.is_captain %}
+                                                {% if is_excluded %}
+                                                    <span class="badge text-bg-dark">OUT</span>
+                                                {% elif p.is_captain %}
                                                     <span class="badge text-bg-dark">CAPTAIN</span>
                                                 {% elif p.is_sold or p.auction_tag == 'SOLD' %}
                                                     <span class="badge text-bg-success">SOLD ({{ p.sold_price }})</span>
@@ -272,6 +294,16 @@
                                             </td>
                                             <td class="text-nowrap">
                                                 <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editPlayer{{ p.id }}">Edit</button>
+                                                {% if is_excluded %}
+                                                    <form action="/players/{{ p.id }}/include" method="post" class="d-inline">
+                                                        <button class="btn btn-sm btn-outline-success" type="submit">Include</button>
+                                                    </form>
+                                                {% elif not p.is_captain and not p.is_sold and not p.team_id %}
+                                                    <form action="/players/{{ p.id }}/exclude" method="post" class="d-inline"
+                                                          onsubmit="return confirm('Exclude this player from this season auction? History is kept.');">
+                                                        <button class="btn btn-sm btn-outline-warning" type="submit">Exclude</button>
+                                                    </form>
+                                                {% endif %}
                                                 <form action="/players/{{ p.id }}/delete" method="post" class="d-inline">
                                                     <button class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Delete player?')">Delete</button>
                                                 </form>
@@ -793,9 +825,13 @@
 
     function applyPlayerTableFilter() {
         const cat = document.getElementById('playerCategoryFilter')?.value || '';
+        const pipeline = document.getElementById('playerPipelineFilter')?.value || '';
         document.querySelectorAll('tr[data-category]').forEach((tr) => {
             const rowCat = tr.getAttribute('data-category') || '';
-            tr.style.display = (!cat || rowCat === cat) ? '' : 'none';
+            const rowPipe = tr.getAttribute('data-pipeline') || 'in';
+            const catOk = !cat || rowCat === cat;
+            const pipeOk = !pipeline || rowPipe === pipeline;
+            tr.style.display = (catOk && pipeOk) ? '' : 'none';
         });
     }
 
@@ -1009,6 +1045,12 @@
     const playerCat = document.getElementById('playerCategoryFilter');
     if (playerCat) {
         playerCat.addEventListener('change', () => {
+            applyPlayerTableFilter();
+        });
+    }
+    const playerPipe = document.getElementById('playerPipelineFilter');
+    if (playerPipe) {
+        playerPipe.addEventListener('change', () => {
             applyPlayerTableFilter();
         });
     }

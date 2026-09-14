@@ -1,0 +1,30 @@
+---
+description: Auction system invariants and where to look before changing live bidding, seasons, or shared SQLite schema.
+globs: auction_system/**
+alwaysApply: false
+---
+
+# Auction system
+
+Full feature map, routes, Socket.IO contract, and close-season algorithm: `auction_system/README.md`. Read it before editing `app.py` or auction templates.
+
+## Layout
+
+- Backend is a single module: `auction_system/app.py` (Flask + Socket.IO + SQLAlchemy).
+- Operator UI: `templates/dashboard.html`. Spectator: `templates/display.html`.
+- DB: `auction_system/instance/auction.db`. Scoreboard opens the **same file** — do not rename `team`/`player` columns it uses.
+- Uploads live in repo-root `uploads/`, not inside `auction_system/`.
+
+## Invariants
+
+- At most one `Auction.status == 'ACTIVE'` and one `Season.status == 'ACTIVE'`.
+- Captains (`is_captain` / `Team.captain_player_id`) cannot be auctioned or deleted.
+- Active-season `SeasonExclusion` rows gate `_eligible_players_query` and Bring (`start_auction`); do not delete players to skip a season — history stays on `Player` + `SeasonAssignment`.
+- Opening bid is **base price**; later bids add `increment`. Purse (`budget_used`) changes only on sell or refund.
+- Undo only the latest bid on an ACTIVE auction, then `_recompute_active_auction_from_bids`.
+- Live team lists = non-archived teams of the active season.
+- After spectator-visible mutations, emit `socketio.emit('auction_state', _auction_payload(_get_active_auction()))`. Keep camelCase payload keys.
+
+## Schema
+
+Additive SQLite only: new model field **and** `ALTER TABLE` in `ensure_schema()`. Do not drop columns there. Use `_upsert_season_assignment` for `(season_id, player_id)`. New tables (e.g. `SeasonExclusion`) are created via `db.create_all()`.

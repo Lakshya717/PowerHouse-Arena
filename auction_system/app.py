@@ -212,6 +212,31 @@ class SeasonAssignment(db.Model):
         return f'<SeasonAssignment s={self.season_id} p={self.player_id}>'
 
 
+class SeasonExclusion(db.Model):
+    """Marks a player as out of the auction pipeline for one season.
+
+    Does not change Player.auction_tag / is_sold / team_id. Past SeasonAssignment
+    and auction rows are preserved. New seasons start with no exclusions.
+    """
+    __tablename__ = 'season_exclusion'
+    __table_args__ = (
+        UniqueConstraint('season_id', 'player_id', name='uq_season_player_exclusion'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    season_id = db.Column(db.Integer, db.ForeignKey('season.id'), nullable=False)
+    season = db.relationship('Season', backref=db.backref('exclusions', lazy=True))
+
+    player_id = db.Column(db.Integer, db.ForeignKey('player.id'), nullable=False)
+    player = db.relationship('Player', backref=db.backref('season_exclusions', lazy=True))
+
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f'<SeasonExclusion s={self.season_id} p={self.player_id}>'
+
+
 class SiteSettings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     org_logo_path = db.Column(db.String(255), nullable=True)  # e.g. branding/logo.png
@@ -431,6 +456,43 @@ def _require_active_season() -> Season:
     return season
 
 
+def _active_season_excluded_player_ids() -> set[int]:
+    season = _get_active_season()
+    if not season:
+        return set()
+    rows = SeasonExclusion.query.filter_by(season_id=season.id).with_entities(SeasonExclusion.player_id).all()
+    return {r[0] for r in rows}
+
+
+def _is_excluded_from_active_season(player_id: int) -> bool:
+    season = _get_active_season()
+    if not season:
+        return False
+    return (
+        SeasonExclusion.query.filter_by(season_id=season.id, player_id=player_id).first()
+        is not None
+    )
+
+
+def _exclude_player(season_id: int, player_id: int, note: str | None = None) -> SeasonExclusion:
+    row = SeasonExclusion.query.filter_by(season_id=season_id, player_id=player_id).first()
+    if not row:
+        row = SeasonExclusion(season_id=season_id, player_id=player_id)
+        db.session.add(row)
+    if note is not None:
+        row.note = note
+    return row
+
+
+def _include_player(season_id: int, player_id: int) -> bool:
+    """Remove active-season exclusion. Returns True if a row was deleted."""
+    row = SeasonExclusion.query.filter_by(season_id=season_id, player_id=player_id).first()
+    if not row:
+        return False
+    db.session.delete(row)
+    return True
+
+
 def _upsert_season_assignment(
     *,
     season_id: int,
@@ -608,6 +670,7 @@ def admin_logout():
 def _register_admin_views():
     admin.add_view(SecureModelView(Season, db.session, category='Seasons'))
     admin.add_view(SecureModelView(SeasonAssignment, db.session, category='Seasons'))
+    admin.add_view(SecureModelView(SeasonExclusion, db.session, category='Seasons'))
     admin.add_view(SecureModelView(Team, db.session, category='Roster'))
     admin.add_view(SecureModelView(Player, db.session, category='Roster'))
     admin.add_view(SecureModelView(Auction, db.session, category='Auction'))
@@ -1068,6 +1131,10 @@ def _eligible_players_query(category: str | None = None, pool: str | None = None
     # Captains cannot be auctioned
     q = q.filter((Player.is_captain.is_(False)) | (Player.is_captain.is_(None)))
 
+    excluded_ids = _active_season_excluded_player_ids()
+    if excluded_ids:
+        q = q.filter(~Player.id.in_(excluded_ids))
+
     if pool == 'PENDING':
         q = q.filter((Player.auction_tag == 'PENDING') | (Player.auction_tag.is_(None)) | (Player.auction_tag == ''))
     elif pool == 'UNSOLD':
@@ -1309,11 +1376,14 @@ def index():
         q = q.filter(Team.season_id == active_season.id)
     teams = q.order_by(Team.name.asc()).all()
     players = Player.query.order_by(Player.name.asc()).all()
+    excluded_player_ids = _active_season_excluded_player_ids()
 
     captain_ids = {t.captain_player_id for t in teams if t.captain_player_id}
     unsold_players_query = Player.query.filter_by(is_sold=False, team_id=None)
     if captain_ids:
         unsold_players_query = unsold_players_query.filter(~Player.id.in_(captain_ids))
+    if excluded_player_ids:
+        unsold_players_query = unsold_players_query.filter(~Player.id.in_(excluded_player_ids))
     unsold_players = unsold_players_query.order_by(Player.name.asc()).all()
     active_auction = _get_active_auction()
 
@@ -1328,6 +1398,7 @@ def index():
         category_options=category_options,
         org_logo_url=_photo_url(settings.org_logo_path),
         active_season=active_season,
+        excluded_player_ids=excluded_player_ids,
     )
 
 
@@ -1852,6 +1923,9 @@ def start_auction(data):
     if player.is_sold or player.team_id is not None:
         emit('error_message', {'message': 'Player is already sold'})
         return
+    if _is_excluded_from_active_season(player.id):
+        emit('error_message', {'message': 'Player is excluded from this season\'s auction'})
+        return
 
     existing = _get_active_auction()
     if existing:
@@ -2133,6 +2207,104 @@ def delete_player(player_id: int):
     db.session.delete(player)
     db.session.commit()
     flash('Player deleted')
+    return redirect(url_for('index', tab='players'))
+
+
+@app.route('/players/<int:player_id>/exclude', methods=['POST'])
+def exclude_player(player_id: int):
+    player = Player.query.get_or_404(player_id)
+    season = _require_active_season()
+
+    if getattr(player, 'is_captain', False) or Team.query.filter_by(captain_player_id=player.id).first():
+        flash('Captains are already out of the auction pool')
+        return redirect(url_for('index', tab='players'))
+    if player.is_sold or player.team_id is not None:
+        flash('Sold/assigned players are already out of the auction pool')
+        return redirect(url_for('index', tab='players'))
+
+    note = (request.form.get('note') or '').strip() or None
+    _exclude_player(season.id, player.id, note=note)
+    db.session.commit()
+    socketio.emit('auction_state', _auction_payload(_get_active_auction()))
+    flash(f'{player.name} excluded from {season.name}')
+    return redirect(url_for('index', tab='players'))
+
+
+@app.route('/players/<int:player_id>/include', methods=['POST'])
+def include_player(player_id: int):
+    player = Player.query.get_or_404(player_id)
+    season = _require_active_season()
+    removed = _include_player(season.id, player.id)
+    db.session.commit()
+    if removed:
+        socketio.emit('auction_state', _auction_payload(_get_active_auction()))
+        flash(f'{player.name} included in {season.name} pipeline')
+    else:
+        flash(f'{player.name} was not excluded from {season.name}')
+    return redirect(url_for('index', tab='players'))
+
+
+@app.route('/players/exclude-missing-from-csv', methods=['POST'])
+def exclude_missing_from_csv():
+    """Exclude active-season players whose roll numbers are absent from the uploaded roster CSV."""
+    if 'file' not in request.files:
+        flash('No CSV file provided')
+        return redirect(url_for('index', tab='players'))
+    file = request.files['file']
+    if not file or file.filename == '':
+        flash('No CSV file selected')
+        return redirect(url_for('index', tab='players'))
+
+    season = _require_active_season()
+    filename = secure_filename(file.filename)
+    path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+    file.save(path)
+
+    try:
+        df = pd.read_csv(path)
+        df.columns = df.columns.str.strip().str.upper()
+        roster_rolls = set()
+        for _, row in df.iterrows():
+            r_no = str(row.get('ROLL NO:', '') or row.get('ROLL NO', '')).strip()
+            if r_no and r_no.lower() != 'nan':
+                roster_rolls.add(r_no)
+    except Exception as e:
+        flash(f'Could not parse CSV: {e}')
+        return redirect(url_for('index', tab='players'))
+
+    if not roster_rolls:
+        flash('CSV had no roll numbers (need ROLL NO: or ROLL NO column)')
+        return redirect(url_for('index', tab='players'))
+
+    note = (request.form.get('note') or '').strip() or f'Absent from roster CSV ({filename})'
+    created = 0
+    already = 0
+    skipped_live = 0
+
+    for player in Player.query.all():
+        if player.roll_no in roster_rolls:
+            continue
+        # Live captains / sold / assigned are already out of the pool; skip creating noise rows.
+        if getattr(player, 'is_captain', False) or Team.query.filter_by(captain_player_id=player.id).first():
+            skipped_live += 1
+            continue
+        if player.is_sold or player.team_id is not None:
+            skipped_live += 1
+            continue
+        existing = SeasonExclusion.query.filter_by(season_id=season.id, player_id=player.id).first()
+        if existing:
+            already += 1
+            continue
+        _exclude_player(season.id, player.id, note=note)
+        created += 1
+
+    db.session.commit()
+    socketio.emit('auction_state', _auction_payload(_get_active_auction()))
+    flash(
+        f'Excluded {created} player(s) from {season.name} '
+        f'({already} already excluded, {skipped_live} skipped sold/captain/assigned; '
+        f'{len(roster_rolls)} rolls in CSV)'
+    )
     return redirect(url_for('index', tab='players'))
 
 
